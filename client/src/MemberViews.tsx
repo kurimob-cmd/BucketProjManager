@@ -1,0 +1,741 @@
+// Member view: my day bucket. Pull tasks in, re-estimate, record actuals,
+// close unfinished work with a linked follow-up, request additions.
+
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "./api";
+import {
+APPROVAL_STATUS_LABEL,
+DAY_KIND_LABEL,
+capacityFor,
+dayKind,
+fmtB,
+isWorkingDay,
+orderTasksByChain,
+shiftDate,
+todayStr,
+type Approval,
+type Member,
+type State,
+type Task,
+} from "./lib";
+import {
+ACTUAL_OPTIONS,
+AccuracyChart,
+ApprovalHistory,
+BUDGET_OPTIONS,
+BucketSelect,
+Card,
+ESTIMATE_OPTIONS,
+ErrText,
+FIELDS,
+REESTIMATE_OPTIONS,
+Section,
+TaskMeta,
+TaskReadinessBadge,
+VolumeDifficultySelects,
+} from "./ui";
+
+function useRefresh() {
+  const qc = useQueryClient();
+  return () => qc.invalidateQueries({ queryKey: ["state"] });
+}
+
+function MyTaskRow(props: { state: State; task: Task; date: string }) {
+  const refresh = useRefresh();
+  const t = props.task;
+  const [err, setErr] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [actual, setActual] = useState("0.5");
+  const [closeActual, setCloseActual] = useState("0.5");
+  const [followTitle, setFollowTitle] = useState(`${t.title}（残り）`);
+  const [followPre, setFollowPre] = useState(
+    t.preEstimate != null ? String(t.preEstimate) : "0.5",
+  );
+  const [withFollow, setWithFollow] = useState(true);
+  const reEst = useMutation({
+    mutationFn: async (v: number) => await api.setReEstimate({ taskId: t.id, reEstimate: v }),
+    onSuccess: refresh,
+    onError: (e) => setErr(e.message),
+  });
+  const complete = useMutation({
+    mutationFn: async () =>
+      await api.completeTask({ taskId: t.id, actual: Number(actual), date: props.date }),
+    onSuccess: refresh,
+    onError: (e) => setErr(e.message),
+  });
+  const close = useMutation({
+    mutationFn: async () =>
+      await api.closeTaskWithFollowUp({
+        taskId: t.id,
+        actual: Number(closeActual),
+        date: props.date,
+        followUpTitle: withFollow ? followTitle.trim() : null,
+        followUpPreEstimate: withFollow ? Number(followPre) : null,
+      }),
+    onSuccess: refresh,
+    onError: (e) => setErr(e.message),
+  });
+  const unassign = useMutation({
+    mutationFn: async () => await api.unassignTask({ taskId: t.id }),
+    onSuccess: refresh,
+    onError: (e) => setErr(e.message),
+  });
+  const project = props.state.projects.find((p) => p.id === t.projectId);
+  const group = t.groupId != null ? props.state.groups.find((g) => g.id === t.groupId) : null;
+  return (
+    <li className="py-2">
+      <p className="text-sm font-bold text-[var(--text)]">{t.title}</p>
+      <p className="text-xs text-[var(--dim)]">
+        {project?.name ?? ""}
+        {group ? `／${group.name}` : "／プール"}
+      </p>
+      <TaskMeta task={t} />
+      {t.status === "assigned" ? (
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-28">
+              <BucketSelect
+                label="再見積もり"
+                value={t.reEstimate != null ? String(t.reEstimate) : "0.5"}
+                onChange={(v) => reEst.mutate(Number(v))}
+                options={REESTIMATE_OPTIONS}
+              />
+            </div>
+            <div className="w-28">
+              <BucketSelect
+                label="実績"
+                value={actual}
+                onChange={setActual}
+                options={ACTUAL_OPTIONS}
+              />
+            </div>
+            <button
+              type="button"
+              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              disabled={complete.isPending}
+              onClick={() => complete.mutate()}
+            >
+              完了にする
+            </button>
+            <button
+              type="button"
+              className="rounded-md border border-[var(--border)] px-3 py-2 text-sm text-[var(--text)]"
+              onClick={() => setClosing((v) => !v)}
+            >
+              未完了で閉じる
+            </button>
+            <button
+              type="button"
+              className="px-2 py-2 text-sm text-[var(--dim)] underline"
+              onClick={() => unassign.mutate()}
+            >
+              プールに戻す
+            </button>
+          </div>
+          {closing ? (
+            <div className="rounded-md bg-[var(--surface-alt)] p-2">
+              <p className="text-xs text-[var(--dim)]">
+                今日の分は実績を記録して閉じます。残りは関連タスクとして新規に切れます（元のタスクとリンクされます）。
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <BucketSelect
+                  label="今日の実績"
+                  value={closeActual}
+                  onChange={setCloseActual}
+                  options={ACTUAL_OPTIONS}
+                />
+                <label className="flex items-end gap-2 pb-1 text-sm text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    className="h-5 w-5"
+                    checked={withFollow}
+                    onChange={(e) => setWithFollow(e.target.checked)}
+                  />
+                  残りを関連タスクにする
+                </label>
+                {withFollow ? (
+                  <>
+                    <label className="block">
+                      <span className="text-xs text-[var(--dim)]">関連タスク名</span>
+                      <input
+                        {...FIELDS.closeTaskWithFollowUp.followUpTitle}
+                        aria-label="関連タスク名"
+                        className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                        value={followTitle}
+                        onChange={(e) => setFollowTitle(e.target.value)}
+                      />
+                    </label>
+                    <BucketSelect
+                      label="関連タスクの事前見積もり"
+                      value={followPre}
+                      onChange={setFollowPre}
+                      options={ESTIMATE_OPTIONS}
+                    />
+                  </>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="mt-2 rounded-md bg-[var(--danger)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                disabled={close.isPending || (withFollow && !followTitle.trim())}
+                onClick={() => close.mutate()}
+              >
+                この内容で閉じる
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <ErrText text={err} />
+    </li>
+  );
+}
+
+function PoolRow(props: { state: State; task: Task; memberId: number; date: string }) {
+  const refresh = useRefresh();
+  const t = props.task;
+  const [err, setErr] = useState<string | null>(null);
+  const [re, setRe] = useState(t.preEstimate != null ? String(t.preEstimate) : "0.5");
+  const pull = useMutation({
+    mutationFn: async () =>
+      await api.pullTask({
+        taskId: t.id,
+        memberId: props.memberId,
+        date: props.date,
+        reEstimate: Number(re),
+      }),
+    onSuccess: refresh,
+    onError: (e) => setErr(e.message),
+  });
+  const project = props.state.projects.find((p) => p.id === t.projectId);
+  const group = t.groupId != null ? props.state.groups.find((g) => g.id === t.groupId) : null;
+  return (
+    <li className="py-2">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="num text-xs text-[var(--dim)]">優先 {t.priority}</span>
+        <span className="text-sm text-[var(--text)]">{t.title}</span>
+        <span className="text-xs text-[var(--dim)]">
+          {project?.name ?? ""}
+          {group ? `／${group.name}` : ""}
+        </span>
+      </div>
+      <TaskMeta task={t} />
+      <TaskReadinessBadge state={props.state} task={t} />
+      <div className="mt-1 flex flex-wrap items-end gap-2">
+        <div className="w-28">
+          <BucketSelect
+            label="再見積もり"
+            value={re}
+            onChange={setRe}
+            options={REESTIMATE_OPTIONS}
+          />
+        </div>
+        <button
+          type="button"
+          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          disabled={pull.isPending}
+          onClick={() => pull.mutate()}
+        >
+          この日に入れる
+        </button>
+      </div>
+      <ErrText text={err} />
+    </li>
+  );
+}
+
+/**
+ * Resubmission form for a rejected request: the applicant edits the
+ * content and comment, and the request returns to pending as a new
+ * round — the rejection and its comment stay in the history.
+ */
+function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
+  const refresh = useRefresh();
+  const a = props.approval;
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(a.title);
+  const [volume, setVolume] = useState<string>(a.volume ?? "medium");
+  const [difficulty, setDifficulty] = useState<string>(a.difficulty ?? "medium");
+  const [buckets, setBuckets] = useState(a.buckets != null ? String(a.buckets) : "0.5");
+  const [comment, setComment] = useState("");
+  const resubmit = useMutation({
+    mutationFn: async () =>
+      await api.resubmitApproval({
+        id: a.id,
+        title: title.trim(),
+        volume: a.kind === "task" ? (volume as Task["volume"]) : null,
+        difficulty: a.kind === "task" ? (difficulty as Task["difficulty"]) : null,
+        buckets: Number(buckets),
+        comment: comment.trim() === "" ? null : comment.trim(),
+        requestedById: props.me.id,
+      }),
+    onSuccess: () => {
+      refresh();
+      setOpen(false);
+      setComment("");
+    },
+    onError: (e) => setErr(e.message),
+  });
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="mt-2 text-sm font-bold text-[var(--accent-ink)]"
+        onClick={() => setOpen(true)}
+      >
+        内容を修正して再申請する
+      </button>
+    );
+  }
+  return (
+    <div className="mt-2 rounded-md bg-[var(--surface-alt)] p-2">
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block col-span-2">
+          <span className="text-xs text-[var(--dim)]">タイトル</span>
+          <input
+            {...FIELDS.resubmitApproval.title}
+            aria-label="再申請タイトル"
+            className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        {a.kind === "task" ? (
+          <VolumeDifficultySelects
+            volume={volume}
+            difficulty={difficulty}
+            onVolume={setVolume}
+            onDifficulty={setDifficulty}
+          />
+        ) : null}
+        <BucketSelect
+          label={a.kind === "task" ? "事前見積もりの希望" : "予算（上限3）"}
+          value={buckets}
+          onChange={setBuckets}
+          options={a.kind === "task" ? ESTIMATE_OPTIONS : BUDGET_OPTIONS}
+        />
+        <label className="block col-span-2">
+          <span className="text-xs text-[var(--dim)]">再申請コメント（任意）</span>
+          <textarea
+            {...FIELDS.resubmitApproval.comment}
+            aria-label="再申請コメント"
+            className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            rows={2}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="否決コメントへの対応など"
+          />
+        </label>
+      </div>
+      <ErrText text={err} />
+      <div className="mt-2 flex gap-2">
+        <button
+          type="button"
+          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          disabled={!title.trim() || resubmit.isPending}
+          onClick={() => {
+            if (!title.trim()) {
+              setErr("タイトルを入力してください");
+              return;
+            }
+            resubmit.mutate();
+          }}
+        >
+          再申請する
+        </button>
+        <button
+          type="button"
+          className="rounded-md border border-[var(--border)] px-3 py-2 text-sm text-[var(--text)]"
+          onClick={() => setOpen(false)}
+        >
+          キャンセル
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function MyBucketView(props: { state: State; me: Member }) {
+  const refresh = useRefresh();
+  const [err, setErr] = useState<string | null>(null);
+  const [date, setDate] = useState(todayStr());
+  const capacity = capacityFor(props.state, props.me.id, date);
+  const myTasks = props.state.tasks
+    .filter((t) => t.assigneeId === props.me.id && t.plannedDate === date)
+    .sort((a, b) => a.id - b.id);
+  const used = myTasks.reduce(
+    (s, t) => s + (t.actual ?? t.reEstimate ?? t.preEstimate ?? 0),
+    0,
+  );
+  const fillPct = capacity > 0 ? Math.min(100, Math.round((used / capacity) * 100)) : 0;
+  const pool = orderTasksByChain(props.state.tasks.filter((t) => t.status === "pool"));
+  const myUncertain = props.state.uncertainWorks.filter(
+    (u) => u.assigneeId === props.me.id && u.status === "active",
+  );
+  const setCap = useMutation({
+    mutationFn: async (c: number) =>
+      await api.setDayCapacity({
+        memberId: props.me.id,
+        date,
+        capacity: c as 0 | 0.5 | 1,
+      }),
+    onSuccess: refresh,
+    onError: (e) => setErr(e.message),
+  });
+  const updUncertain = useMutation({
+    mutationFn: async (args: { id: number; consumed: number }) =>
+      await api.updateUncertain(args),
+    onSuccess: refresh,
+    onError: (e) => setErr(e.message),
+  });
+
+  // Addition request form
+  const [reqKind, setReqKind] = useState<"task" | "uncertain">("task");
+  const [reqProject, setReqProject] = useState<string>(
+    props.state.projects[0] ? String(props.state.projects[0].id) : "",
+  );
+  const [reqGroup, setReqGroup] = useState("");
+  const [reqTitle, setReqTitle] = useState("");
+  const [reqVolume, setReqVolume] = useState("medium");
+  const [reqDifficulty, setReqDifficulty] = useState("medium");
+  const [reqBuckets, setReqBuckets] = useState("0.5");
+  const [reqComment, setReqComment] = useState("");
+  const [reqMsg, setReqMsg] = useState<string | null>(null);
+  const reqGroups = props.state.groups.filter((g) => g.projectId === Number(reqProject));
+  const sendRequest = useMutation({
+    mutationFn: async () =>
+      await api.requestAddition({
+        kind: reqKind,
+        projectId: Number(reqProject),
+        groupId: reqGroup === "" ? null : Number(reqGroup),
+        title: reqTitle.trim(),
+        volume: reqKind === "task" ? (reqVolume as Task["volume"]) : null,
+        difficulty: reqKind === "task" ? (reqDifficulty as Task["difficulty"]) : null,
+        buckets: Number(reqBuckets),
+        requestedById: props.me.id,
+        comment: reqComment.trim() === "" ? null : reqComment.trim(),
+      }),
+    onSuccess: () => {
+      refresh();
+      setReqTitle("");
+      setReqComment("");
+      setReqMsg("申請を送りました。リーダーの承認後にプールへ追加されます。");
+    },
+    onError: (e) => setErr(e.message),
+  });
+  const myRequests = props.state.approvals
+    .filter((a) => a.requestedById === props.me.id)
+    .slice()
+    .reverse();
+
+  return (
+    <div>
+      <Section
+        title={`${props.me.name} のバケット`}
+        right={
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="前日"
+              className="rounded-md border border-[var(--border)] px-2 py-1 text-sm text-[var(--text)]"
+              onClick={() => setDate(shiftDate(date, -1))}
+            >
+              ←
+            </button>
+            <input
+              aria-label="対象日"
+              type="date"
+              className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
+              value={date}
+              onChange={(e) => {
+                if (e.target.value) setDate(e.target.value);
+              }}
+            />
+            <button
+              type="button"
+              aria-label="翌日"
+              className="rounded-md border border-[var(--border)] px-2 py-1 text-sm text-[var(--text)]"
+              onClick={() => setDate(shiftDate(date, 1))}
+            >
+              →
+            </button>
+          </div>
+        }
+      >
+        <Card>
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <p className="text-xs text-[var(--dim)]">この日の容量（例外日は変更可）</p>
+              <div className="mt-1 flex gap-1" role="group" aria-label="容量">
+                {[1, 0.5, 0].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`num rounded-md px-3 py-1.5 text-sm font-bold ${
+                      capacity === c
+                        ? "bg-[var(--accent)] text-white"
+                        : "border border-[var(--border)] text-[var(--text)]"
+                    }`}
+                    onClick={() => setCap.mutate(c)}
+                  >
+                    {fmtB(c)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="num text-sm text-[var(--text)]">
+              詰めた量 {fmtB(used)} ／ 容量 {fmtB(capacity)}
+              {capacity > 0 && used > capacity ? (
+                <span className="font-bold text-[var(--danger)]">（容量超過）</span>
+              ) : null}
+            </p>
+          </div>
+          <div className="mt-2 h-3.5 w-full overflow-hidden rounded-full bg-[var(--surface-alt)]">
+            <div
+              className={`h-full rounded-full ${used > capacity && capacity > 0 ? "bg-[var(--danger)]" : "bg-[var(--accent)]"}`}
+              style={{ width: `${fillPct}%` }}
+            />
+          </div>
+          {!isWorkingDay(props.state.calendarDays, date) ? (
+            <p className="mt-2 text-xs text-[var(--dim)]">
+              <span className="rounded-full bg-[var(--surface-alt)] px-2 py-0.5 font-bold text-[var(--danger)]">
+                非勤務日（
+                {dayKind(props.state.calendarDays, date) === "holiday"
+                  ? DAY_KIND_LABEL.holiday
+                  : dayKind(props.state.calendarDays, date) === "dayoff"
+                    ? DAY_KIND_LABEL.dayoff
+                    : DAY_KIND_LABEL.weekend}
+                ）
+              </span>
+              　非勤務日でもバケットは通常どおり使えます（容量も自動では変わりません）。
+            </p>
+          ) : null}
+          <ErrText text={err} />
+          {myTasks.length === 0 ? (
+            <p className="mt-3 text-sm text-[var(--dim)]">
+              この日のバケットは空です。下のプールからタスクを引いてください。
+            </p>
+          ) : (
+            <ul className="mt-1 divide-y divide-[var(--border)]">
+              {myTasks.map((t) => (
+                <MyTaskRow key={t.id} state={props.state} task={t} date={date} />
+              ))}
+            </ul>
+          )}
+        </Card>
+      </Section>
+
+      {myUncertain.length > 0 ? (
+        <Section title="担当中の不確実作業（予算制）">
+          <Card>
+            <ul className="divide-y divide-[var(--border)]">
+              {myUncertain.map((u) => (
+                <li key={u.id} className="flex flex-wrap items-center gap-2 py-2">
+                  <span className="text-sm text-[var(--text)]">{u.title}</span>
+                  <span className="num text-xs text-[var(--dim)]">
+                    予算 {fmtB(u.budget)} ／ 消費 {fmtB(u.consumed)}
+                  </span>
+                  <label className="ml-auto flex items-center gap-1 text-xs text-[var(--dim)]">
+                    消費を記録
+                    <select
+                      aria-label={`「${u.title}」の消費バケット`}
+                      className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
+                      value={String(u.consumed)}
+                      onChange={(e) =>
+                        updUncertain.mutate({ id: u.id, consumed: Number(e.target.value) })
+                      }
+                    >
+                      {ACTUAL_OPTIONS.concat([3.5, 4, 4.5, 5]).map((o) => (
+                        <option key={o} value={String(o)}>
+                          {fmtB(o)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </Section>
+      ) : null}
+
+      <Section title="プールから引く">
+        <Card>
+          {pool.length > 0 ? (
+            <p className="mb-1 text-xs text-[var(--dim)]">
+              「先行待ち」と付いたタスクは、先行タスクが完了してから着手する順番です。
+            </p>
+          ) : null}
+          {pool.length === 0 ? (
+            <p className="text-sm text-[var(--dim)]">
+              プールにタスクがありません。リーダーが用意するのを待つか、下の申請から追加を依頼できます。
+            </p>
+          ) : (
+            <ul className="divide-y divide-[var(--border)]">
+              {pool.map((t) => (
+                <PoolRow key={t.id} state={props.state} task={t} memberId={props.me.id} date={date} />
+              ))}
+            </ul>
+          )}
+        </Card>
+      </Section>
+
+      <Section title="タスク追加を申請（リーダー承認制）">
+        <Card>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">種別</span>
+              <select
+                aria-label="種別"
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={reqKind}
+                onChange={(e) => setReqKind(e.target.value as "task" | "uncertain")}
+              >
+                <option value="task">通常タスク</option>
+                <option value="uncertain">不確実作業</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">プロジェクト</span>
+              <select
+                aria-label="プロジェクト"
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={reqProject}
+                onChange={(e) => {
+                  setReqProject(e.target.value);
+                  setReqGroup("");
+                }}
+              >
+                {props.state.projects.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">所属パック（任意）</span>
+              <select
+                aria-label="所属パック"
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={reqGroup}
+                onChange={(e) => setReqGroup(e.target.value)}
+              >
+                <option value="">プール</option>
+                {reqGroups.map((g) => (
+                  <option key={g.id} value={String(g.id)}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">タイトル</span>
+              <input
+                {...FIELDS.requestAddition.title}
+                aria-label="申請タイトル"
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={reqTitle}
+                onChange={(e) => setReqTitle(e.target.value)}
+              />
+            </label>
+            {reqKind === "task" ? (
+              <VolumeDifficultySelects
+                volume={reqVolume}
+                difficulty={reqDifficulty}
+                onVolume={setReqVolume}
+                onDifficulty={setReqDifficulty}
+              />
+            ) : null}
+            <BucketSelect
+              label={reqKind === "task" ? "事前見積もりの希望" : "予算（上限3）"}
+              value={reqBuckets}
+              onChange={setReqBuckets}
+              options={reqKind === "task" ? ESTIMATE_OPTIONS : BUDGET_OPTIONS}
+            />
+            <label className="block col-span-2">
+              <span className="text-xs text-[var(--dim)]">申請コメント（任意）</span>
+              <textarea
+                {...FIELDS.requestAddition.comment}
+                aria-label="申請コメント"
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                rows={2}
+                value={reqComment}
+                onChange={(e) => setReqComment(e.target.value)}
+                placeholder="追加が必要な理由など"
+              />
+            </label>
+          </div>
+          {reqMsg ? <p className="mt-2 text-sm text-[var(--ok)]">{reqMsg}</p> : null}
+          <button
+            type="button"
+            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            disabled={!reqTitle.trim() || !reqProject || sendRequest.isPending}
+            onClick={() => {
+              if (!reqTitle.trim()) {
+                setErr("タイトルを入力してください");
+                return;
+              }
+              sendRequest.mutate();
+            }}
+          >
+            申請を送る
+          </button>
+        </Card>
+      </Section>
+
+      {myRequests.length > 0 ? (
+        <Section title="自分の申請（履歴）">
+          <div className="space-y-2">
+            {myRequests.map((a) => {
+              const project = props.state.projects.find((p) => p.id === a.projectId);
+              const group =
+                a.groupId != null
+                  ? props.state.groups.find((g) => g.id === a.groupId)
+                  : null;
+              return (
+                <Card key={a.id}>
+                  <p className="text-sm font-bold text-[var(--text)]">
+                    {a.kind === "task" ? "タスク追加" : "不確実作業の追加"}：{a.title}
+                    <span
+                      className={`ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold ${
+                        a.status === "approved"
+                          ? "text-[var(--ok)]"
+                          : a.status === "rejected"
+                            ? "text-[var(--danger)]"
+                            : "text-[var(--accent-ink)]"
+                      }`}
+                    >
+                      {APPROVAL_STATUS_LABEL[a.status]}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--dim)]">
+                    {project?.name ?? ""}
+                    {group ? `／パック「${group.name}」` : "／プール"}
+                    {a.buckets != null
+                      ? a.kind === "task"
+                        ? `／事前見積もり ${fmtB(a.buckets)}`
+                        : `／予算 ${fmtB(a.buckets)}`
+                      : ""}
+                  </p>
+                  <ApprovalHistory state={props.state} approval={a} />
+                  {a.status === "rejected" ? (
+                    <ResubmitForm state={props.state} approval={a} me={props.me} />
+                  ) : null}
+                </Card>
+              );
+            })}
+          </div>
+        </Section>
+      ) : null}
+
+      <Section title="自分の見積もり精度（推移）">
+        <Card>
+          <AccuracyChart state={props.state} memberId={props.me.id} />
+        </Card>
+      </Section>
+    </div>
+  );
+}

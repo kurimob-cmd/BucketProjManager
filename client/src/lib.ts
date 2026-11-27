@@ -1,0 +1,660 @@
+// Shared types and pure computations for the bucket model.
+// EVM, lightning-line series, alerts and accuracy trends are all derived
+// here from the raw state returned by getState — no invented data.
+
+import type { ApiResponse } from "./api";
+import { api } from "./api";
+
+export type State = ApiResponse<typeof api, "getState">;
+export type Project = State["projects"][number];
+export type Member = State["members"][number];
+export type Group = State["groups"][number];
+export type Task = State["tasks"][number];
+export type DayBucket = State["dayBuckets"][number];
+export type Uncertain = State["uncertainWorks"][number];
+export type Approval = State["approvals"][number];
+export type ApprovalRound = State["approvalRounds"][number];
+export type FrameChange = State["frameChanges"][number];
+export type CalendarDay = State["calendarDays"][number];
+
+/** Frame-change history of one pack, oldest first. */
+export function frameChangesOf(state: State, groupId: number): FrameChange[] {
+  return state.frameChanges
+    .filter((c) => c.groupId === groupId)
+    .sort((a, b) => a.id - b.id);
+}
+
+/* ---------------- Working calendar ---------------- */
+
+export type DayKind = "holiday" | "dayoff" | "working" | "weekend" | null;
+
+export const DAY_KIND_LABEL: Record<"holiday" | "dayoff" | "working" | "weekend", string> = {
+  holiday: "祝日",
+  dayoff: "休日",
+  working: "勤務日",
+  weekend: "週末",
+};
+
+/**
+ * What kind of day a date is: an explicit calendar override wins;
+ * otherwise Saturday/Sunday are "weekend" (non-working) and weekdays
+ * are ordinary working days (null).
+ */
+export function dayKind(days: CalendarDay[], date: string): DayKind {
+  const override = days.find((d) => d.date === date);
+  if (override) return override.kind;
+  const dow = new Date(`${date}T00:00:00`).getDay();
+  return dow === 0 || dow === 6 ? "weekend" : null;
+}
+
+export function isWorkingDay(days: CalendarDay[], date: string): boolean {
+  const k = dayKind(days, date);
+  return k === null || k === "working";
+}
+
+/** First working day strictly after the given date (non-working days are skipped forward). */
+export function nextWorkingDay(days: CalendarDay[], date: string): string {
+  let cur = shiftDate(date, 1);
+  let guard = 0;
+  while (!isWorkingDay(days, cur) && guard < 62) {
+    cur = shiftDate(cur, 1);
+    guard += 1;
+  }
+  return cur;
+}
+
+export const APPROVAL_STATUS_LABEL: Record<Approval["status"], string> = {
+  pending: "承認待ち",
+  approved: "承認済み",
+  rejected: "否決（再申請可能）",
+};
+
+/** "2026-11-27T13:23:16.885Z" -> "2026-11-27 22:23" (viewer-local). */
+export function fmtDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** Rounds of one approval request, oldest first. */
+export function roundsOf(state: State, requestId: number): ApprovalRound[] {
+  return state.approvalRounds
+    .filter((r) => r.requestId === requestId)
+    .sort((a, b) => a.round - b.round || a.id - b.id);
+}
+
+export const VOLUME_LABEL: Record<Task["volume"], string> = {
+  small: "小",
+  medium: "中",
+  large: "大",
+};
+export const DIFFICULTY_LABEL: Record<Task["difficulty"], string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+};
+export const STATUS_LABEL: Record<Task["status"], string> = {
+  pool: "プール",
+  assigned: "割当済",
+  done: "完了",
+  closed: "未完了クローズ",
+};
+
+export function dateStr(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function todayStr(): string {
+  return dateStr(new Date());
+}
+
+export function shiftDate(base: string, days: number): string {
+  const d = new Date(`${base}T00:00:00`);
+  d.setDate(d.getDate() + days);
+  return dateStr(d);
+}
+
+export function fmtB(n: number | null | undefined): string {
+  if (n == null) return "—";
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+export function fmtRatio(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return n.toFixed(2);
+}
+
+export function capacityFor(state: State, memberId: number, date: string): number {
+  const row = state.dayBuckets.find((b) => b.memberId === memberId && b.date === date);
+  return row ? row.capacity : 1;
+}
+
+/** Tasks that still count toward a group's frame (closed ones handed their remainder to a follow-up). */
+export function groupLiveTasks(tasks: Task[], groupId: number): Task[] {
+  return tasks.filter((t) => t.groupId === groupId && t.status !== "closed");
+}
+
+export function groupFrameSum(tasks: Task[], groupId: number): number {
+  return groupLiveTasks(tasks, groupId).reduce((s, t) => s + (t.preEstimate ?? 0), 0);
+}
+
+export interface Evm {
+  bac: number;
+  pv: number;
+  ev: number;
+  ac: number;
+  spi: number | null;
+  cpi: number | null;
+  taskCount: number;
+  doneCount: number;
+}
+
+/**
+ * EVM in bucket units for one project. Uncertain work (LOE) is excluded
+ * by construction — it lives in a separate table.
+ * BAC = sum of pre-estimates. PV = pre-estimates of tasks whose planned
+ * day has arrived. EV = pre-estimates of done tasks (0/100 rule).
+ * AC = actuals of done + closed tasks.
+ */
+export function projectEvm(tasks: Task[], projectId: number, today: string): Evm {
+  const mine = tasks.filter((t) => t.projectId === projectId);
+  const bac = mine.reduce((s, t) => s + (t.preEstimate ?? 0), 0);
+  const pv = mine
+    .filter((t) => t.plannedDate != null && t.plannedDate <= today)
+    .reduce((s, t) => s + (t.preEstimate ?? 0), 0);
+  const ev = mine
+    .filter((t) => t.status === "done")
+    .reduce((s, t) => s + (t.preEstimate ?? 0), 0);
+  const ac = mine
+    .filter((t) => t.status === "done" || t.status === "closed")
+    .reduce((s, t) => s + (t.actual ?? 0), 0);
+  return {
+    bac,
+    pv,
+    ev,
+    ac,
+    spi: pv > 0 ? ev / pv : null,
+    cpi: ac > 0 ? ev / ac : null,
+    taskCount: mine.length,
+    doneCount: mine.filter((t) => t.status === "done").length,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Lightning line (稲妻線), Gantt form.                                */
+/* Rows run down the vertical axis, dates along the horizontal axis.   */
+/* Each row has a planned bar; the progress point sits where the       */
+/* actual progress (as of the reference date) falls inside that bar.   */
+/* Joining the points across rows gives the zigzag progress line:      */
+/* points bulging left of the reference-date line are behind schedule, */
+/* points sticking out to the right are ahead (MS Project semantics).  */
+/* ------------------------------------------------------------------ */
+
+export type ProgressStatus = "done" | "behind" | "ahead" | "ontrack" | "future";
+
+export const PROGRESS_STATUS_LABEL: Record<ProgressStatus, string> = {
+  done: "完了",
+  behind: "遅延",
+  ahead: "先行",
+  ontrack: "予定どおり",
+  future: "未開始",
+};
+
+export interface GanttRow {
+  key: string;
+  label: string;
+  /** Small print under the label: numbers behind the judgement. */
+  sub: string;
+  planStart: string | null;
+  planEnd: string | null;
+  /** Progress 0..1, evaluated as of the reference date. */
+  progress: number;
+  /**
+   * Position of the progress point as a float day number:
+   * planStart + progress × (bar span in days). Null when there is no bar.
+   */
+  moment: number | null;
+  status: ProgressStatus;
+}
+
+/** Whole days since the epoch for a "YYYY-MM-DD" string (local midnight). */
+export function dayNumber(date: string): number {
+  return Math.round(new Date(`${date}T00:00:00`).getTime() / 86400000);
+}
+
+function judgeStatus(
+  moment: number,
+  planStart: string,
+  refDate: string,
+  done: boolean,
+): ProgressStatus {
+  if (done) return "done";
+  if (planStart > refDate) return "future";
+  // The reference line stands at the end of the reference day: everything
+  // completed on or before that day counts as actual progress.
+  const refEnd = dayNumber(refDate) + 1;
+  if (moment < refEnd - 1e-6) return "behind";
+  if (moment > refEnd + 1e-6) return "ahead";
+  return "ontrack";
+}
+
+export interface TaskReadiness {
+  /** True when the task can be started (no predecessor, or predecessor finished). */
+  ready: boolean;
+  /** Title of the predecessor task still being waited on, if any. */
+  waitingOn: string | null;
+}
+
+/**
+ * Finish-to-start readiness for one task (lightweight signal only):
+ * a task waits while its predecessor task in the same pack is neither
+ * done nor closed. Tasks without a predecessor are always ready.
+ */
+export function taskReadiness(state: State, task: Task): TaskReadiness {
+  if (task.predecessorId == null) return { ready: true, waitingOn: null };
+  const pred = state.tasks.find((t) => t.id === task.predecessorId);
+  if (!pred) return { ready: true, waitingOn: null };
+  const predDone = pred.status === "done" || pred.status === "closed";
+  return { ready: predDone, waitingOn: predDone ? null : pred.title };
+}
+
+/** Ids of tasks that (transitively) depend on the given task — used to keep cycle options out of selects. */
+export function taskDependents(state: State, taskId: number): Set<number> {
+  const result = new Set<number>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const t of state.tasks) {
+      if (
+        t.predecessorId != null &&
+        (t.predecessorId === taskId || result.has(t.predecessorId)) &&
+        !result.has(t.id)
+      ) {
+        result.add(t.id);
+        changed = true;
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Orders tasks along their predecessor chains (predecessors first), so
+ * the lightning line reads in working order. Ties and tasks outside any
+ * chain keep priority order; leftovers from a (theoretically
+ * impossible) cycle are appended in priority order.
+ */
+export function orderTasksByChain(tasks: Task[]): Task[] {
+  const byPriority = (a: Task, b: Task) => a.priority - b.priority || a.id - b.id;
+  const ids = new Set(tasks.map((t) => t.id));
+  const remaining = [...tasks].sort(byPriority);
+  const placed = new Set<number>();
+  const result: Task[] = [];
+  let progress = true;
+  while (remaining.length > 0 && progress) {
+    progress = false;
+    for (let i = 0; i < remaining.length; i++) {
+      const t = remaining[i];
+      if (!t) continue;
+      if (
+        t.predecessorId == null ||
+        !ids.has(t.predecessorId) ||
+        placed.has(t.predecessorId)
+      ) {
+        result.push(t);
+        placed.add(t.id);
+        remaining.splice(i, 1);
+        i -= 1;
+        progress = true;
+      }
+    }
+  }
+  result.push(...remaining);
+  return result;
+}
+
+/**
+ * Gantt rows for one pack: one row per task, ordered along the
+ * predecessor chains. A task's planned bar is its planned day (the day
+ * it was pulled into a member's bucket); before it is pulled, the bar
+ * sits on its creation day. Progress is 0/100 — done (with completion
+ * on or before the reference date) or not.
+ */
+export function taskGanttRows(state: State, group: Group, refDate: string): GanttRow[] {
+  const tasks = orderTasksByChain(state.tasks.filter((t) => t.groupId === group.id));
+  return tasks.map((t) => {
+    const start = t.plannedDate ?? t.createdAt.slice(0, 10);
+    const doneAsOf =
+      t.status === "done" && t.completedDate != null && t.completedDate <= refDate;
+    const closedAsOf =
+      t.status === "closed" && t.completedDate != null && t.completedDate <= refDate;
+    const progress = doneAsOf ? 1 : 0;
+    const moment = dayNumber(start) + progress;
+    const shortDate = (d: string | null | undefined) =>
+      d ? d.slice(5).replace("-", "/") : "";
+    const sub = [
+      t.plannedDate ? `計画 ${shortDate(t.plannedDate)}` : "未割当",
+      doneAsOf ? `完了 ${shortDate(t.completedDate)}` : closedAsOf ? "未完了クローズ" : null,
+      t.predecessorId != null
+        ? `先行 ${state.tasks.find((x) => x.id === t.predecessorId)?.title ?? "?"}`
+        : null,
+      `事前 ${fmtB(t.preEstimate)}`,
+    ]
+      .filter((p) => p != null)
+      .join(" ・ ");
+    return {
+      key: `task-${t.id}`,
+      label: t.title,
+      sub,
+      planStart: start,
+      planEnd: start,
+      progress,
+      moment,
+      status: judgeStatus(moment, start, refDate, doneAsOf),
+    };
+  });
+}
+
+/** A pack counts as complete when it has tasks and every one is done or closed. */
+export function groupIsComplete(state: State, groupId: number): boolean {
+  const tasks = state.tasks.filter((t) => t.groupId === groupId);
+  return tasks.length > 0 && tasks.every((t) => t.status === "done" || t.status === "closed");
+}
+
+export interface PackReadiness {
+  /** True when the pack can be started (no predecessor, or predecessor complete). */
+  ready: boolean;
+  /** Name of the predecessor pack still being waited on, if any. */
+  waitingOn: string | null;
+  /** True when this pack itself is complete. */
+  done: boolean;
+}
+
+/** Finish-to-start readiness: a pack waits until its predecessor pack is complete. */
+export function packReadiness(state: State, group: Group): PackReadiness {
+  const done = groupIsComplete(state, group.id);
+  if (group.predecessorId == null) return { ready: true, waitingOn: null, done };
+  const pred = state.groups.find((g) => g.id === group.predecessorId);
+  if (!pred) return { ready: true, waitingOn: null, done };
+  const predDone = groupIsComplete(state, pred.id);
+  return { ready: predDone, waitingOn: predDone ? null : pred.name, done };
+}
+
+/** Ids of packs that (transitively) depend on the given pack — used to keep cycle options out of selects. */
+export function packDependents(state: State, groupId: number): Set<number> {
+  const result = new Set<number>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const g of state.groups) {
+      if (
+        g.predecessorId != null &&
+        (g.predecessorId === groupId || result.has(g.predecessorId)) &&
+        !result.has(g.id)
+      ) {
+        result.add(g.id);
+        changed = true;
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Orders packs along their dependency chains (predecessors first), so the
+ * chain reads 要件定義 → 基本設計 → …. Packs outside any chain keep the
+ * usual due-date order; leftovers from a (theoretically impossible) cycle
+ * are appended in due-date order.
+ */
+export function orderPacksByChain(groups: Group[]): Group[] {
+  const byDue = (a: Group, b: Group) =>
+    (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || a.id - b.id;
+  const ids = new Set(groups.map((g) => g.id));
+  const remaining = [...groups].sort(byDue);
+  const placed = new Set<number>();
+  const result: Group[] = [];
+  let progress = true;
+  while (remaining.length > 0 && progress) {
+    progress = false;
+    for (let i = 0; i < remaining.length; i++) {
+      const g = remaining[i];
+      if (!g) continue;
+      if (
+        g.predecessorId == null ||
+        !ids.has(g.predecessorId) ||
+        placed.has(g.predecessorId)
+      ) {
+        result.push(g);
+        placed.add(g.id);
+        remaining.splice(i, 1);
+        i -= 1;
+        progress = true;
+      }
+    }
+  }
+  result.push(...remaining);
+  return result;
+}
+
+/**
+ * Planned window of each pack in a project. A pack's window runs from
+ * its placement date (creation) to its due date; a pack with a
+ * predecessor starts on the next working day after the predecessor's
+ * planned end (finish-to-start; non-working days are skipped forward),
+ * following the chain.
+ */
+export function packWindows(
+  state: State,
+  projectId: number,
+): Map<number, { start: string; end: string }> {
+  const groups = state.groups.filter((g) => g.projectId === projectId);
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  const windowOf = new Map<number, { start: string; end: string }>();
+  const resolving = new Set<number>();
+  const resolveWindow = (g: Group): { start: string; end: string } => {
+    const cached = windowOf.get(g.id);
+    if (cached) return cached;
+    let start = g.createdAt.slice(0, 10);
+    if (g.predecessorId != null && !resolving.has(g.id)) {
+      const pred = byId.get(g.predecessorId);
+      if (pred) {
+        resolving.add(g.id);
+        const predWindow = resolveWindow(pred);
+        resolving.delete(g.id);
+        const afterPred = nextWorkingDay(state.calendarDays, predWindow.end);
+        if (afterPred > start) start = afterPred;
+      }
+    }
+    let end = g.dueDate ?? start;
+    if (end < start) end = start;
+    const w = { start, end };
+    windowOf.set(g.id, w);
+    return w;
+  };
+  for (const g of groups) resolveWindow(g);
+  return windowOf;
+}
+
+/**
+ * Gantt rows for the project-wide lightning line: one row per pack, in
+ * chain order. The bar is the pack's planned window; progress is EV as
+ * of the reference date (pre-estimates of tasks completed by then)
+ * divided by the pack's frame.
+ */
+export function packGanttRows(state: State, projectId: number, refDate: string): GanttRow[] {
+  const groups = orderPacksByChain(state.groups.filter((g) => g.projectId === projectId));
+  const windows = packWindows(state, projectId);
+  return groups.map((g) => {
+    const fallback = g.createdAt.slice(0, 10);
+    const w = windows.get(g.id) ?? { start: fallback, end: g.dueDate ?? fallback };
+    const tasks = state.tasks.filter((t) => t.groupId === g.id);
+    const ev = tasks
+      .filter((t) => t.status === "done" && t.completedDate != null && t.completedDate <= refDate)
+      .reduce((s, t) => s + (t.preEstimate ?? 0), 0);
+    const progress = g.frame > 0 ? Math.min(1, ev / g.frame) : 0;
+    const span = dayNumber(w.end) - dayNumber(w.start) + 1;
+    const moment = dayNumber(w.start) + progress * span;
+    const doneAsOf =
+      tasks.length > 0 &&
+      tasks.every(
+        (t) =>
+          (t.status === "done" || t.status === "closed") &&
+          t.completedDate != null &&
+          t.completedDate <= refDate,
+      );
+    return {
+      key: `pack-${g.id}`,
+      label: g.name,
+      sub: `EV ${fmtB(ev)}／枠 ${fmtB(g.frame)} ・ ${Math.round(progress * 100)}%`,
+      planStart: w.start,
+      planEnd: w.end,
+      progress,
+      moment,
+      status: judgeStatus(moment, w.start, refDate, doneAsOf),
+    };
+  });
+}
+
+export interface Alert {
+  id: string;
+  text: string;
+}
+
+/**
+ * Trend alerts, deliberately few and strict: a single miss never fires.
+ * - a group's live pre-estimate sum over its frame (the agreed signal)
+ * - re-estimates running >= 1.3x pre-estimates across the last several tasks
+ * - CPI of the most recent completions materially worse than the ones before
+ */
+export function computeAlerts(state: State, projectId: number): Alert[] {
+  const alerts: Alert[] = [];
+  const groups = state.groups.filter((g) => g.projectId === projectId);
+  for (const g of groups) {
+    const sum = groupFrameSum(state.tasks, g.id);
+    if (sum > g.frame) {
+      alerts.push({
+        id: `frame-${g.id}`,
+        text: `パック「${g.name}」の中身の合計 ${fmtB(sum)} が枠 ${fmtB(g.frame)} を超えています`,
+      });
+    }
+  }
+  const projectTasks = state.tasks.filter((t) => t.projectId === projectId);
+  const reRatios = projectTasks
+    .filter((t) => t.preEstimate != null && t.preEstimate > 0 && t.reEstimate != null)
+    .slice(-5)
+    .map((t) => (t.reEstimate as number) / (t.preEstimate as number));
+  if (reRatios.length >= 3) {
+    const avg = reRatios.reduce((s, r) => s + r, 0) / reRatios.length;
+    if (avg >= 1.3) {
+      alerts.push({
+        id: "reestimate-trend",
+        text: `再見積もりが事前見積もりを上回る傾向が続いています（直近${reRatios.length}件の平均 ${avg.toFixed(2)}倍）`,
+      });
+    }
+  }
+  const finished = projectTasks
+    .filter(
+      (t) =>
+        (t.status === "done" || t.status === "closed") &&
+        t.completedDate != null &&
+        t.actual != null,
+    )
+    .sort((a, b) => (a.completedDate as string).localeCompare(b.completedDate as string));
+  if (finished.length >= 6) {
+    const older = finished.slice(-6, -3);
+    const recent = finished.slice(-3);
+    const cpiOf = (ts: Task[]) => {
+      const ev = ts.reduce((s, t) => s + (t.status === "done" ? (t.preEstimate ?? 0) : 0), 0);
+      const ac = ts.reduce((s, t) => s + (t.actual ?? 0), 0);
+      return ac > 0 ? ev / ac : null;
+    };
+    const olderCpi = cpiOf(older);
+    const recentCpi = cpiOf(recent);
+    if (olderCpi != null && recentCpi != null && recentCpi < 0.9 && recentCpi < olderCpi - 0.1) {
+      alerts.push({
+        id: "cpi-trend",
+        text: `CPIが悪化傾向です（前回 ${olderCpi.toFixed(2)} → 直近 ${recentCpi.toFixed(2)}）`,
+      });
+    }
+  }
+  return alerts;
+}
+
+export interface AccuracyPoint {
+  date: string;
+  title: string;
+  ratio: number;
+}
+
+/** Estimation accuracy for one member: actual / re-estimate (fallback pre-estimate), per finished task. */
+export function memberAccuracy(tasks: Task[], memberId: number): AccuracyPoint[] {
+  return tasks
+    .filter((t) => {
+      const base = t.reEstimate ?? t.preEstimate;
+      return (
+        t.assigneeId === memberId &&
+        (t.status === "done" || t.status === "closed") &&
+        t.actual != null &&
+        base != null &&
+        base > 0 &&
+        t.completedDate != null
+      );
+    })
+    .sort((a, b) => (a.completedDate as string).localeCompare(b.completedDate as string))
+    .map((t) => ({
+      date: t.completedDate as string,
+      title: t.title,
+      ratio: (t.actual as number) / ((t.reEstimate ?? t.preEstimate) as number),
+    }));
+}
+
+export interface BreakdownRow {
+  key: string;
+  label: string;
+  count: number;
+  buckets: number;
+  avgRatio: number | null;
+}
+
+export function memberBreakdown(
+  tasks: Task[],
+  memberId: number,
+  by: "difficulty" | "volume",
+): BreakdownRow[] {
+  const labels = by === "difficulty" ? DIFFICULTY_LABEL : VOLUME_LABEL;
+  const keys = Object.keys(labels) as Array<Task["difficulty"] | Task["volume"]>;
+  return keys.map((key) => {
+    const mine = tasks.filter(
+      (t) => t.assigneeId === memberId && t[by] === key && t.status !== "pool",
+    );
+    const finished = mine.filter((t) => {
+      const base = t.reEstimate ?? t.preEstimate;
+      return (
+        (t.status === "done" || t.status === "closed") &&
+        t.actual != null &&
+        base != null &&
+        base > 0
+      );
+    });
+    const avgRatio =
+      finished.length > 0
+        ? finished.reduce(
+            (s, t) => s + (t.actual as number) / ((t.reEstimate ?? t.preEstimate) as number),
+            0,
+          ) / finished.length
+        : null;
+    return {
+      key: String(key),
+      label: labels[key as keyof typeof labels],
+      count: mine.length,
+      buckets: mine.reduce((s, t) => s + (t.actual ?? t.reEstimate ?? t.preEstimate ?? 0), 0),
+      avgRatio,
+    };
+  });
+}

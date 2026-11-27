@@ -1,0 +1,356 @@
+// Bucket-based project management: shell with perspective switching
+// (leader view / member view), project selection and tab navigation.
+// Data starts empty; projects and people are registered from this screen.
+
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import { api } from "./api";
+import { computeAlerts, type State } from "./lib";
+import { AlertsBanner, Card, ErrText, FIELDS } from "./ui";
+import { ApprovalsView, CalendarView, GroupsView, LightningView, MembersView, ProjectView } from "./LeaderViews";
+import { MyBucketView } from "./MemberViews";
+
+type Perspective = { kind: "leader" } | { kind: "member"; memberId: number };
+
+function SetupPanel(props: { state: State }) {
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["state"] });
+  const [err, setErr] = useState<string | null>(null);
+  const [projectName, setProjectName] = useState("");
+  const [memberName, setMemberName] = useState("");
+  const [memberRole, setMemberRole] = useState<"leader" | "member">("leader");
+  const addProject = useMutation({
+    mutationFn: async () => await api.createProject({ name: projectName.trim() }),
+    onSuccess: () => {
+      refresh();
+      setProjectName("");
+    },
+    onError: (e) => setErr(e.message),
+  });
+  const addMember = useMutation({
+    mutationFn: async () => await api.createMember({ name: memberName.trim(), role: memberRole }),
+    onSuccess: () => {
+      refresh();
+      setMemberName("");
+    },
+    onError: (e) => setErr(e.message),
+  });
+  return (
+    <Card className="mt-6">
+      <h2 className="text-base font-bold text-[var(--text)]">はじめに</h2>
+      <p className="mt-1 text-sm text-[var(--dim)]">
+        1日＝1バケット（6時間）で仕事を管理します。まずプロジェクトと人を登録してください。リーダーが成果物ごとに「パック」と枠を作り、メンバーがプールからタスクを自分のバケットへ引く運用です。
+      </p>
+      {props.state.projects.length === 0 ? (
+        <div className="mt-4">
+          <label className="block">
+            <span className="text-xs text-[var(--dim)]">プロジェクト名</span>
+            <input
+              {...FIELDS.createProject.name}
+              aria-label="プロジェクト名"
+              className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            disabled={!projectName.trim() || addProject.isPending}
+            onClick={() => addProject.mutate()}
+          >
+            プロジェクトを作成
+          </button>
+        </div>
+      ) : null}
+      {props.state.members.length === 0 ? (
+        <div className="mt-4">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">名前</span>
+              <input
+                {...FIELDS.createMember.name}
+                aria-label="メンバー名"
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={memberName}
+                onChange={(e) => setMemberName(e.target.value)}
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">役割</span>
+              <select
+                aria-label="役割"
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={memberRole}
+                onChange={(e) => setMemberRole(e.target.value as "leader" | "member")}
+              >
+                <option value="leader">リーダー</option>
+                <option value="member">メンバー</option>
+              </select>
+            </label>
+          </div>
+          <button
+            type="button"
+            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            disabled={!memberName.trim() || addMember.isPending}
+            onClick={() => addMember.mutate()}
+          >
+            人を追加
+          </button>
+        </div>
+      ) : null}
+      <ErrText text={err} />
+    </Card>
+  );
+}
+
+export function App() {
+  const qc = useQueryClient();
+  const stateQuery = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
+  const [perspective, setPerspective] = useState<Perspective>({ kind: "leader" });
+  const [projectId, setProjectId] = useState<number | null>(null);
+  const [leaderTab, setLeaderTab] = useState<"groups" | "approvals" | "lightning" | "project" | "members" | "calendar">("groups");
+  const [memberTab, setMemberTab] = useState<"bucket" | "status">("bucket");
+  const [showProjectForm, setShowProjectForm] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [headerErr, setHeaderErr] = useState<string | null>(null);
+
+  const state = stateQuery.data;
+  const selectedProjectId = useMemo(() => {
+    if (!state) return null;
+    if (projectId != null && state.projects.some((p) => p.id === projectId)) return projectId;
+    return state.projects[0]?.id ?? null;
+  }, [state, projectId]);
+
+  const alerts = useMemo(() => {
+    if (!state || selectedProjectId == null) return [];
+    return computeAlerts(state, selectedProjectId);
+  }, [state, selectedProjectId]);
+
+  const addProject = useMutation({
+    mutationFn: async () => await api.createProject({ name: newProjectName.trim() }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["state"] });
+      setProjectId(r.id);
+      setNewProjectName("");
+      setShowProjectForm(false);
+    },
+    onError: (e) => setHeaderErr(e.message),
+  });
+  const deleteProject = useMutation({
+    mutationFn: async (id: number) => await api.deleteProject({ id }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["state"] });
+      setProjectId(null);
+    },
+    onError: (e) => setHeaderErr(e.message),
+  });
+
+  if (stateQuery.isPending) {
+    return (
+      <div className="min-h-screen bg-[var(--bg)]">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <main className="mx-auto max-w-3xl px-4 py-10">
+          <p className="text-sm text-[var(--dim)]">読み込み中…</p>
+        </main>
+      </div>
+    );
+  }
+  if (stateQuery.error || !state) {
+    return (
+      <div className="min-h-screen bg-[var(--bg)]">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <main className="mx-auto max-w-3xl px-4 py-10">
+          <p className="text-sm text-[var(--danger)]">
+            読み込みに失敗しました：{stateQuery.error?.message ?? "不明なエラー"}
+          </p>
+        </main>
+      </div>
+    );
+  }
+
+  const me =
+    perspective.kind === "member"
+      ? (state.members.find((m) => m.id === perspective.memberId) ?? null)
+      : null;
+  const pendingCount = state.approvals.filter((a) => a.status === "pending").length;
+  const ready = state.projects.length > 0 && state.members.length > 0;
+
+  const leaderTabs: Array<{ key: typeof leaderTab; label: string }> = [
+    { key: "groups", label: "パック管理" },
+    { key: "approvals", label: pendingCount > 0 ? `承認（${pendingCount}）` : "承認" },
+    { key: "lightning", label: "稲妻線" },
+    { key: "project", label: "プロジェクト" },
+    { key: "members", label: "メンバー" },
+    { key: "calendar", label: "カレンダー" },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[var(--bg)]">
+      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <main className="mx-auto max-w-3xl px-4 pb-10">
+        <div className="flex flex-wrap items-end gap-2 pt-4">
+          <label className="block">
+            <span className="text-xs text-[var(--dim)]">視点</span>
+            <select
+              aria-label="視点"
+              className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm font-bold text-[var(--text)]"
+              value={perspective.kind === "leader" ? "leader" : `member:${perspective.memberId}`}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === "leader") setPerspective({ kind: "leader" });
+                else setPerspective({ kind: "member", memberId: Number(v.slice("member:".length)) });
+              }}
+            >
+              <option value="leader">リーダー視点</option>
+              {state.members.map((m) => (
+                <option key={m.id} value={`member:${m.id}`}>
+                  {m.name}（{m.role === "leader" ? "リーダー" : "メンバー"}）として
+                </option>
+              ))}
+            </select>
+          </label>
+          {state.projects.length > 0 ? (
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">プロジェクト</span>
+              <select
+                aria-label="プロジェクト"
+                className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={selectedProjectId ?? ""}
+                onChange={(e) => setProjectId(Number(e.target.value))}
+              >
+                {state.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {perspective.kind === "leader" ? (
+            <button
+              type="button"
+              className="py-1.5 text-sm text-[var(--accent-ink)] underline"
+              onClick={() => setShowProjectForm((v) => !v)}
+            >
+              ＋プロジェクト
+            </button>
+          ) : null}
+        </div>
+        {showProjectForm && perspective.kind === "leader" ? (
+          <div className="mt-2 flex flex-wrap items-end gap-2">
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">新しいプロジェクト名</span>
+              <input
+                {...FIELDS.createProject.name}
+                aria-label="新しいプロジェクト名"
+                className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={newProjectName}
+                onChange={(e) => setNewProjectName(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              disabled={!newProjectName.trim() || addProject.isPending}
+              onClick={() => addProject.mutate()}
+            >
+              作成
+            </button>
+            {selectedProjectId != null ? (
+              <button
+                type="button"
+                className="px-2 py-2 text-sm text-[var(--danger)]"
+                onClick={() => deleteProject.mutate(selectedProjectId)}
+              >
+                選択中のプロジェクトを削除
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        <ErrText text={headerErr} />
+
+        {!ready ? <SetupPanel state={state} /> : null}
+
+        {ready && perspective.kind === "leader" ? (
+          <>
+            <nav aria-label="リーダー画面" className="mt-4 flex flex-wrap gap-1">
+              {leaderTabs.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  className={`rounded-full px-3 py-1.5 text-sm ${
+                    leaderTab === t.key
+                      ? "bg-[var(--accent)] font-bold text-white"
+                      : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+                  }`}
+                  onClick={() => setLeaderTab(t.key)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </nav>
+            {leaderTab !== "members" && leaderTab !== "approvals" && leaderTab !== "calendar" ? (
+              <AlertsBanner alerts={alerts} />
+            ) : null}
+            {leaderTab === "groups" && selectedProjectId != null ? (
+              <GroupsView state={state} projectId={selectedProjectId} />
+            ) : null}
+            {leaderTab === "approvals" ? <ApprovalsView state={state} /> : null}
+            {leaderTab === "lightning" && selectedProjectId != null ? (
+              <LightningView state={state} projectId={selectedProjectId} />
+            ) : null}
+            {leaderTab === "project" && selectedProjectId != null ? (
+              <ProjectView state={state} projectId={selectedProjectId} />
+            ) : null}
+            {leaderTab === "members" ? <MembersView state={state} /> : null}
+            {leaderTab === "calendar" ? <CalendarView state={state} /> : null}
+          </>
+        ) : null}
+
+        {ready && perspective.kind === "member" && me ? (
+          <>
+            <nav aria-label="メンバー画面" className="mt-4 flex flex-wrap gap-1">
+              <button
+                type="button"
+                className={`rounded-full px-3 py-1.5 text-sm ${
+                  memberTab === "bucket"
+                    ? "bg-[var(--accent)] font-bold text-white"
+                    : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+                }`}
+                onClick={() => setMemberTab("bucket")}
+              >
+                マイバケット
+              </button>
+              <button
+                type="button"
+                className={`rounded-full px-3 py-1.5 text-sm ${
+                  memberTab === "status"
+                    ? "bg-[var(--accent)] font-bold text-white"
+                    : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+                }`}
+                onClick={() => setMemberTab("status")}
+              >
+                プロジェクト状況
+              </button>
+            </nav>
+            {memberTab === "bucket" ? <MyBucketView state={state} me={me} /> : null}
+            {memberTab === "status" && selectedProjectId != null ? (
+              <div>
+                <ProjectView state={state} projectId={selectedProjectId} />
+                <LightningView state={state} projectId={selectedProjectId} />
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {ready && perspective.kind === "member" && !me ? (
+          <p className="mt-6 text-sm text-[var(--dim)]">
+            メンバーが選択されていません。視点から人を選んでください。
+          </p>
+        ) : null}
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,653 @@
+// Shared UI pieces: form controls bound to the action schemas, task rows,
+// EVM panel, lightning-line and accuracy charts, alert banner.
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+CartesianGrid,
+Line,
+LineChart,
+ReferenceLine,
+ResponsiveContainer,
+Tooltip,
+XAxis,
+YAxis,
+} from "recharts";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import {
+DIFFICULTY_LABEL,
+PROGRESS_STATUS_LABEL,
+STATUS_LABEL,
+VOLUME_LABEL,
+dayKind,
+dayNumber,
+fmtB,
+fmtDateTime,
+fmtRatio,
+memberAccuracy,
+projectEvm,
+roundsOf,
+shiftDate,
+taskReadiness,
+todayStr,
+type Alert,
+type Approval,
+type CalendarDay,
+type GanttRow,
+type ProgressStatus,
+type State,
+type Task,
+} from "./lib";
+
+export const FIELDS = actionFields<typeof Actions>();
+
+export function Section(props: { title: string; children: ReactNode; right?: ReactNode }) {
+  return (
+    <section className="mt-6">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="text-base font-bold text-[var(--text)]">{props.title}</h2>
+        {props.right}
+      </div>
+      <div className="mt-2">{props.children}</div>
+    </section>
+  );
+}
+
+export function Card(props: { children: ReactNode; className?: string }) {
+  return (
+    <div
+      className={`rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-3 ${props.className ?? ""}`}
+    >
+      {props.children}
+    </div>
+  );
+}
+
+export function ErrText(props: { text: string | null }) {
+  if (!props.text) return null;
+  return <p className="mt-1 text-sm text-[var(--danger)]">{props.text}</p>;
+}
+
+export function BucketSelect(props: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: number[];
+  allowEmpty?: boolean;
+}) {
+  return (
+    <label className="block">
+      <span className="text-xs text-[var(--dim)]">{props.label}</span>
+      <select
+        aria-label={props.label}
+        className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+      >
+        {props.allowEmpty ? <option value="">未設定</option> : null}
+        {props.options.map((o) => (
+          <option key={o} value={String(o)}>
+            {fmtB(o)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export const ESTIMATE_OPTIONS = [0.5, 1];
+export const REESTIMATE_OPTIONS = [0.5, 1, 1.5, 2, 2.5, 3];
+export const BUDGET_OPTIONS = [0.5, 1, 1.5, 2, 2.5, 3];
+export const ACTUAL_OPTIONS = [0, 0.5, 1, 1.5, 2, 2.5, 3];
+
+export function VolumeDifficultySelects(props: {
+  volume: string;
+  difficulty: string;
+  onVolume: (v: string) => void;
+  onDifficulty: (v: string) => void;
+}) {
+  return (
+    <>
+      <label className="block">
+        <span className="text-xs text-[var(--dim)]">ボリューム</span>
+        <select
+          aria-label="ボリューム"
+          className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+          value={props.volume}
+          onChange={(e) => props.onVolume(e.target.value)}
+        >
+          {Object.entries(VOLUME_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        <span className="text-xs text-[var(--dim)]">難易度</span>
+        <select
+          aria-label="難易度"
+          className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+          value={props.difficulty}
+          onChange={(e) => props.onDifficulty(e.target.value)}
+        >
+          {Object.entries(DIFFICULTY_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
+export function TaskMeta(props: { task: Task }) {
+  const t = props.task;
+  return (
+    <span className="text-xs text-[var(--dim)]">
+      量{VOLUME_LABEL[t.volume]}・難{DIFFICULTY_LABEL[t.difficulty]}
+      {"　"}事前 {fmtB(t.preEstimate)}
+      {t.reEstimate != null ? `　再 ${fmtB(t.reEstimate)}` : ""}
+      {t.actual != null ? `　実績 ${fmtB(t.actual)}` : ""}
+      {"　"}
+      <span
+        className={
+          t.status === "done"
+            ? "text-[var(--ok)]"
+            : t.status === "closed"
+              ? "text-[var(--danger)]"
+              : undefined
+        }
+      >
+        {STATUS_LABEL[t.status]}
+      </span>
+      {t.parentTaskId != null ? "　（継続タスク）" : ""}
+    </span>
+  );
+}
+
+/**
+ * Readiness signal for a task with a predecessor in the same pack:
+ * 「先行待ち」 while the predecessor is unfinished, 着手可 once it is
+ * done or closed. Display only — the dependency never reschedules
+ * anything. Renders nothing for finished tasks or tasks without a
+ * predecessor.
+ */
+export function TaskReadinessBadge(props: { state: State; task: Task }) {
+  const t = props.task;
+  if (t.predecessorId == null || t.status === "done" || t.status === "closed") return null;
+  const pred = props.state.tasks.find((x) => x.id === t.predecessorId);
+  if (!pred) return null;
+  const r = taskReadiness(props.state, t);
+  return r.ready ? (
+    <span className="ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--ok)]">
+      着手可（先行「{pred.title}」完了）
+    </span>
+  ) : (
+    <span className="ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--danger)]">
+      先行待ち（{r.waitingOn}）
+    </span>
+  );
+}
+
+/**
+ * Timeline of one approval request: every submission round with the
+ * applicant's comment, and every decision with the decider's comment.
+ * Rounds are append-only history; nothing here is ever removed.
+ * Requests that predate rounds render an honest "no recorded history".
+ */
+export function ApprovalHistory(props: { state: State; approval: Approval }) {
+  const rounds = roundsOf(props.state, props.approval.id);
+  const nameOf = (id: number | null) =>
+    id != null ? (props.state.members.find((m) => m.id === id)?.name ?? "?") : "—";
+  if (rounds.length === 0) {
+    return (
+      <p className="mt-1 text-xs text-[var(--dim)]">
+        履歴・コメントの記録はありません（記録開始前の申請）。
+        {props.approval.requestedById != null
+          ? `申請者 ${nameOf(props.approval.requestedById)}・${fmtDateTime(props.approval.createdAt)}`
+          : ""}
+      </p>
+    );
+  }
+  return (
+    <ul className="mt-2 space-y-2 border-l-2 border-[var(--border)] pl-3">
+      {rounds.map((r) => (
+        <li key={r.id} className="text-xs text-[var(--dim)]">
+          <p>
+            <span className="font-bold text-[var(--text)]">
+              {rounds.length > 1 ? `ラウンド${r.round} 申請` : "申請"}
+            </span>
+            ：{nameOf(r.submittedById)}・{fmtDateTime(r.submittedAt)}
+          </p>
+          {r.comment ? (
+            <p className="mt-0.5 whitespace-pre-wrap text-[var(--text)]">「{r.comment}」</p>
+          ) : (
+            <p className="mt-0.5">（申請コメントなし）</p>
+          )}
+          {r.decision ? (
+            <>
+              <p className="mt-1">
+                <span
+                  className={`font-bold ${r.decision === "approved" ? "text-[var(--ok)]" : "text-[var(--danger)]"}`}
+                >
+                  {r.decision === "approved" ? "承認" : "否決"}
+                </span>
+                ：{nameOf(r.decidedById)}・{fmtDateTime(r.decidedAt)}
+              </p>
+              {r.decisionComment ? (
+                <p className="mt-0.5 whitespace-pre-wrap text-[var(--text)]">
+                  「{r.decisionComment}」
+                </p>
+              ) : (
+                <p className="mt-0.5">（決裁コメントなし）</p>
+              )}
+            </>
+          ) : (
+            <p className="mt-1">決裁待ち</p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function AlertsBanner(props: { alerts: Alert[] }) {
+  if (props.alerts.length === 0) return null;
+  return (
+    <div className="mt-4 rounded-[var(--radius)] border border-[var(--danger)] bg-[var(--surface)] p-3">
+      <p className="text-sm font-bold text-[var(--danger)]">アラート（傾向）</p>
+      <ul className="mt-1 list-disc pl-5 text-sm text-[var(--text)]">
+        {props.alerts.map((a) => (
+          <li key={a.id}>{a.text}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function EvmPanel(props: { state: State; projectId: number }) {
+  const evm = projectEvm(props.state.tasks, props.projectId, todayStr());
+  const loe = props.state.uncertainWorks.filter(
+    (u) => u.projectId === props.projectId && u.status === "active",
+  );
+  const loeBudget = loe.reduce((s, u) => s + u.budget, 0);
+  const loeConsumed = loe.reduce((s, u) => s + u.consumed, 0);
+  const cells: Array<{ label: string; value: string; hint?: string }> = [
+    { label: "BAC（事前見積もり合計）", value: fmtB(evm.bac) },
+    { label: "PV（計画）", value: fmtB(evm.pv) },
+    { label: "EV（出来高）", value: fmtB(evm.ev) },
+    { label: "AC（実績）", value: fmtB(evm.ac) },
+    {
+      label: "SPI（EV/PV）",
+      value: fmtRatio(evm.spi),
+      hint: evm.spi != null && evm.spi < 1 ? "遅れ気味" : undefined,
+    },
+    {
+      label: "CPI（EV/AC）",
+      value: fmtRatio(evm.cpi),
+      hint: evm.cpi != null && evm.cpi < 1 ? "見積もり超過気味" : undefined,
+    },
+  ];
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {cells.map((c) => (
+          <div
+            key={c.label}
+            className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-3"
+          >
+            <p className="text-xs text-[var(--dim)]">{c.label}</p>
+            <p className="num mt-1 text-2xl font-bold text-[var(--text)]">{c.value}</p>
+            {c.hint ? <p className="text-xs text-[var(--danger)]">{c.hint}</p> : null}
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-[var(--dim)]">
+        単位はバケット。EVは0/100ルール（完了で100%、未完了は0）。タスク {evm.taskCount} 件中{" "}
+        {evm.doneCount} 件完了。
+        {loe.length > 0
+          ? `不確実作業（LOE）はEVMに含めず、予算 ${fmtB(loeBudget)} に対して消費 ${fmtB(loeConsumed)} を別管理。`
+          : ""}
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Gantt-form lightning line (稲妻線).                                 */
+/* Rows on the vertical axis, dates on the horizontal axis. Each row   */
+/* shows its planned bar with the progress (as of the reference date)  */
+/* filled in; the progress points are joined by a zigzag line. Points  */
+/* left of the reference line = behind, right = ahead.                 */
+/* ------------------------------------------------------------------ */
+
+const GANTT_ROW_H = 42;
+const GANTT_AXIS_H = 20;
+
+export function progressStatusColor(status: ProgressStatus): string {
+  switch (status) {
+    case "behind":
+      return "var(--danger)";
+    case "ahead":
+    case "done":
+      return "var(--ok)";
+    case "future":
+      return "var(--dim)";
+    default:
+      return "var(--accent)";
+  }
+}
+
+export function GanttProgressChart(props: {
+  rows: GanttRow[];
+  refDate: string;
+  onRefDateChange: (d: string) => void;
+  emptyText: string;
+  /** Hide the built-in date control when the parent renders a shared one. */
+  hideDateControl?: boolean;
+  /** Working-calendar overrides; non-working days get a shaded column. */
+  calendarDays?: CalendarDay[];
+}) {
+  const { rows, refDate } = props;
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+
+  const labelW = width > 0 ? Math.max(96, Math.min(176, Math.round(width * 0.34))) : 120;
+  const plotW = Math.max(120, width - labelW);
+
+  let minDay = dayNumber(refDate);
+  let maxDay = dayNumber(refDate);
+  for (const r of rows) {
+    if (r.planStart) minDay = Math.min(minDay, dayNumber(r.planStart));
+    if (r.planEnd) maxDay = Math.max(maxDay, dayNumber(r.planEnd));
+  }
+  const startDay = minDay - 1;
+  const endDay = maxDay + 2;
+  const span = Math.max(1, endDay - startDay);
+  const x = (dayFloat: number) => ((dayFloat - startDay) / span) * plotW;
+  const baseDate = shiftDate(refDate, startDay - dayNumber(refDate));
+  const tickStep = Math.max(1, Math.ceil(span / 6));
+  const ticks: number[] = [];
+  for (let d = Math.ceil(startDay); d < endDay; d += tickStep) ticks.push(d);
+  const refX = x(dayNumber(refDate) + 1);
+  const rowsH = rows.length * GANTT_ROW_H;
+  const calDays = props.calendarDays ?? [];
+  const allDays: number[] = [];
+  for (let d = Math.ceil(startDay); d < endDay; d += 1) allDays.push(d);
+  const isNonWorking = (dayFloat: number) => {
+    const kind = dayKind(calDays, shiftDate(baseDate, dayFloat - startDay));
+    return kind === "holiday" || kind === "dayoff" || kind === "weekend";
+  };
+  const linePoints = rows
+    .map((r, i) =>
+      r.moment != null ? `${x(r.moment)},${i * GANTT_ROW_H + GANTT_ROW_H / 2}` : null,
+    )
+    .filter((p): p is string => p != null)
+    .join(" ");
+
+  return (
+    <div>
+      {props.hideDateControl ? null : (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block">
+            <span className="text-xs text-[var(--dim)]">基準日（指定日）</span>
+            <input
+              aria-label="基準日"
+              type="date"
+              className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+              value={refDate}
+              onChange={(e) => {
+                if (e.target.value) props.onRefDateChange(e.target.value);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)]"
+            onClick={() => props.onRefDateChange(todayStr())}
+          >
+            今日に戻す
+          </button>
+          <p className="text-xs text-[var(--dim)]">
+            基準線より左に膨らむ行＝遅延、右に出る行＝先行
+          </p>
+        </div>
+      )}
+      {rows.length === 0 ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">{props.emptyText}</p>
+      ) : (
+        <div ref={wrapRef} className="mt-2">
+          <div className="relative" style={{ marginLeft: labelW, height: GANTT_AXIS_H }}>
+            {width > 0
+              ? ticks
+                  // Keep tick labels clear of the reference-date label.
+                  .filter((d) => Math.abs(x(d) - refX) > 40)
+                  .map((d) => (
+                    <span
+                      key={d}
+                      className="num absolute top-0 text-[10px] text-[var(--dim)]"
+                      style={{
+                        left: x(d),
+                        transform: "translateX(2px)",
+                        color: isNonWorking(d) ? "var(--danger)" : undefined,
+                        fontWeight: isNonWorking(d) ? 700 : undefined,
+                      }}
+                    >
+                      {shiftDate(baseDate, d - startDay).slice(5).replace("-", "/")}
+                    </span>
+                  ))
+              : null}
+            {width > 0 ? (
+              <span
+                className="num absolute top-0 text-[10px] font-bold text-[var(--danger)]"
+                style={{ left: refX, transform: "translateX(2px)" }}
+              >
+                基準日 {refDate.slice(5).replace("-", "/")}
+              </span>
+            ) : null}
+          </div>
+          <div className="relative">
+            {width > 0 ? (
+              <svg
+                className="pointer-events-none absolute top-0"
+                style={{ left: labelW }}
+                width={plotW}
+                height={rowsH}
+                viewBox={`0 0 ${plotW} ${rowsH}`}
+                aria-hidden="true"
+              >
+                {allDays
+                  .filter((d) => isNonWorking(d))
+                  .map((d) => (
+                    <rect
+                      key={d}
+                      x={x(d)}
+                      y={0}
+                      width={Math.max(1, x(d + 1) - x(d))}
+                      height={rowsH}
+                      fill="var(--surface-alt)"
+                      opacity={0.6}
+                    />
+                  ))}
+              </svg>
+            ) : null}
+            {rows.map((r) => (
+              <div
+                key={r.key}
+                className="relative flex items-center border-t border-[var(--border)]"
+                style={{ height: GANTT_ROW_H }}
+              >
+                <div className="shrink-0 overflow-hidden pr-2" style={{ width: labelW }}>
+                  <p className="truncate text-sm text-[var(--text)]">{r.label}</p>
+                  <p className="num truncate text-[11px] text-[var(--dim)]">
+                    <span className="font-bold" style={{ color: progressStatusColor(r.status) }}>
+                      {PROGRESS_STATUS_LABEL[r.status]}
+                    </span>{" "}
+                    ・ {r.sub}
+                  </p>
+                </div>
+                <div className="relative h-full flex-1">
+                  {r.planStart && r.planEnd && width > 0 ? (
+                    <div
+                      className="absolute overflow-hidden rounded-sm border border-[var(--border)] bg-[var(--surface-alt)]"
+                      style={{
+                        left: x(dayNumber(r.planStart)),
+                        width: Math.max(
+                          3,
+                          x(dayNumber(r.planEnd) + 1) - x(dayNumber(r.planStart)),
+                        ),
+                        top: GANTT_ROW_H / 2 - 8,
+                        height: 16,
+                      }}
+                    >
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${Math.round(r.progress * 100)}%`,
+                          background: progressStatusColor(r.status),
+                          opacity: 0.8,
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+            {width > 0 ? (
+              <svg
+                className="pointer-events-none absolute top-0"
+                style={{ left: labelW }}
+                width={plotW}
+                height={rowsH}
+                viewBox={`0 0 ${plotW} ${rowsH}`}
+                aria-hidden="true"
+              >
+                {ticks.map((d) => (
+                  <line
+                    key={d}
+                    x1={x(d)}
+                    x2={x(d)}
+                    y1={0}
+                    y2={rowsH}
+                    stroke="var(--border)"
+                    strokeDasharray="2 3"
+                  />
+                ))}
+                <line
+                  x1={refX}
+                  x2={refX}
+                  y1={0}
+                  y2={rowsH}
+                  stroke="var(--danger)"
+                  strokeWidth={1.5}
+                  strokeDasharray="5 3"
+                />
+                {linePoints ? (
+                  <polyline
+                    points={linePoints}
+                    fill="none"
+                    stroke="var(--accent-ink)"
+                    strokeWidth={2}
+                  />
+                ) : null}
+                {rows.map((r, i) =>
+                  r.moment != null ? (
+                    <circle
+                      key={r.key}
+                      cx={x(r.moment)}
+                      cy={i * GANTT_ROW_H + GANTT_ROW_H / 2}
+                      r={4}
+                      fill={progressStatusColor(r.status)}
+                      stroke="var(--surface)"
+                      strokeWidth={1.5}
+                    />
+                  ) : null,
+                )}
+              </svg>
+            ) : null}
+          </div>
+          <p className="mt-2 text-xs text-[var(--dim)]">
+            帯＝計画期間、帯の中の色＝基準日時点の進捗。進捗点を結んだ折れ線が稲妻線です。凡例：
+            <span className="font-bold" style={{ color: "var(--danger)" }}>
+              ●遅延
+            </span>
+            （基準線より左）
+            <span className="font-bold" style={{ color: "var(--ok)" }}>
+              ●先行・完了
+            </span>
+            （基準線より右）
+            <span className="font-bold" style={{ color: "var(--accent)" }}>
+              ●予定どおり
+            </span>
+            <span className="font-bold" style={{ color: "var(--dim)" }}>
+              ●未開始
+            </span>
+            。灰色の列は非勤務日（土日・祝日・休日）です。
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AccuracyChart(props: { state: State; memberId: number }) {
+  const points = memberAccuracy(props.state.tasks, props.memberId);
+  const [showList, setShowList] = useState(false);
+  if (points.length === 0) {
+    return <p className="text-sm text-[var(--dim)]">完了したタスクがまだありません。</p>;
+  }
+  const avg = points.reduce((s, p) => s + p.ratio, 0) / points.length;
+  return (
+    <div>
+      <p className="text-sm text-[var(--text)]">
+        実績 ÷ 再見積もり（1.00が一致）。直近{points.length}件の平均{" "}
+        <span className="num font-bold">{avg.toFixed(2)}</span>
+      </p>
+      <div className="mt-2 h-44 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={points} margin={{ top: 8, right: 12, bottom: 0, left: -18 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+            <XAxis dataKey="date" tick={{ fontSize: 11 }} minTickGap={30} />
+            <YAxis tick={{ fontSize: 11 }} domain={[0, "auto"]} />
+            <Tooltip
+              formatter={(value: unknown) => [`${Number(value).toFixed(2)}倍`, "実績/再見積もり"]}
+              labelFormatter={(label: unknown, payload: unknown) => {
+                const p = (payload as Array<{ payload?: { title?: string } }>)[0]?.payload;
+                return `${String(label)} ${p?.title ?? ""}`;
+              }}
+            />
+            <ReferenceLine y={1} stroke="var(--dim)" strokeDasharray="4 4" />
+            <Line type="monotone" dataKey="ratio" stroke="var(--accent)" strokeWidth={2.5} dot />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <button
+        type="button"
+        className="mt-1 text-sm text-[var(--accent-ink)] underline"
+        onClick={() => setShowList((v) => !v)}
+      >
+        {showList ? "内訳を閉じる" : "タスク別の内訳を見る"}
+      </button>
+      {showList ? (
+        <ul className="mt-1 space-y-1">
+          {points.map((p, i) => (
+            <li key={i} className="text-sm text-[var(--text)]">
+              <span className="num text-[var(--dim)]">{p.date}</span> {p.title}：
+              <span className="num">{p.ratio.toFixed(2)}倍</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

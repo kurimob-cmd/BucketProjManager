@@ -1,0 +1,996 @@
+// Actions for the bucket-based project management space.
+//
+// One read action (getState) returns the whole model; the client derives
+// EVM, lightning-line series, alerts and accuracy trends from it. Writes
+// are small, single-purpose actions. All bucket quantities are validated
+// as 0.5-step values on the server.
+
+import { defineAction, z, type ActionsModule } from "@hatch/space-sdk";
+import { asc, eq } from "drizzle-orm";
+import * as schema from "./schema";
+
+const halfStep = (min: number, max: number) =>
+  z
+    .number()
+    .min(min)
+    .max(max)
+    .refine((v) => Math.abs(v * 2 - Math.round(v * 2)) < 1e-9, {
+      message: "0.5バケット刻みで入力してください",
+    });
+
+const dateStr = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "日付は YYYY-MM-DD 形式です");
+
+const volumeEnum = z.enum(["small", "medium", "large"]);
+const difficultyEnum = z.enum(["low", "medium", "high"]);
+
+const projectShape = z.object({
+  id: z.number(),
+  name: z.string(),
+  createdAt: z.string(),
+});
+const memberShape = z.object({
+  id: z.number(),
+  name: z.string(),
+  role: z.enum(["leader", "member"]),
+  createdAt: z.string(),
+});
+const groupShape = z.object({
+  id: z.number(),
+  projectId: z.number(),
+  name: z.string(),
+  frame: z.number(),
+  dueDate: z.string().nullable(),
+  predecessorId: z.number().nullable(),
+  createdAt: z.string(),
+});
+const taskShape = z.object({
+  id: z.number(),
+  projectId: z.number(),
+  groupId: z.number().nullable(),
+  title: z.string(),
+  volume: volumeEnum,
+  difficulty: difficultyEnum,
+  preEstimate: z.number().nullable(),
+  reEstimate: z.number().nullable(),
+  actual: z.number().nullable(),
+  status: z.enum(["pool", "assigned", "done", "closed"]),
+  assigneeId: z.number().nullable(),
+  plannedDate: z.string().nullable(),
+  completedDate: z.string().nullable(),
+  priority: z.number(),
+  parentTaskId: z.number().nullable(),
+  predecessorId: z.number().nullable(),
+  createdAt: z.string(),
+});
+const dayBucketShape = z.object({
+  id: z.number(),
+  memberId: z.number(),
+  date: z.string(),
+  capacity: z.number(),
+});
+const uncertainShape = z.object({
+  id: z.number(),
+  projectId: z.number(),
+  groupId: z.number().nullable(),
+  title: z.string(),
+  budget: z.number(),
+  consumed: z.number(),
+  assigneeId: z.number().nullable(),
+  status: z.enum(["active", "converted", "done"]),
+  createdAt: z.string(),
+});
+const approvalShape = z.object({
+  id: z.number(),
+  kind: z.enum(["task", "uncertain"]),
+  projectId: z.number(),
+  groupId: z.number().nullable(),
+  title: z.string(),
+  volume: volumeEnum.nullable(),
+  difficulty: difficultyEnum.nullable(),
+  buckets: z.number().nullable(),
+  requestedById: z.number().nullable(),
+  status: z.enum(["pending", "approved", "rejected"]),
+  createdAt: z.string(),
+});
+const frameChangeShape = z.object({
+  id: z.number(),
+  groupId: z.number(),
+  oldFrame: z.number(),
+  newFrame: z.number(),
+  changedById: z.number().nullable(),
+  comment: z.string().nullable(),
+  createdAt: z.string(),
+});
+const calendarDayShape = z.object({
+  id: z.number(),
+  date: z.string(),
+  kind: z.enum(["holiday", "dayoff", "working"]),
+});
+const approvalRoundShape = z.object({
+  id: z.number(),
+  requestId: z.number(),
+  round: z.number(),
+  comment: z.string().nullable(),
+  submittedById: z.number().nullable(),
+  submittedAt: z.string(),
+  decision: z.enum(["approved", "rejected"]).nullable(),
+  decisionComment: z.string().nullable(),
+  decidedById: z.number().nullable(),
+  decidedAt: z.string().nullable(),
+});
+
+type GroupRow = typeof schema.bucketGroups.$inferSelect;
+type TaskRow = typeof schema.tasks.$inferSelect;
+
+/**
+ * Validates a task predecessor (finish-to-start, lightweight): the
+ * predecessor must be another task in the same pack (same group; pool
+ * tasks pair with pool tasks of the same project), and following the
+ * chain from it must never lead back to the task itself (no cycles).
+ * The dependency is only a readiness signal and an ordering hint —
+ * nothing is rescheduled from it.
+ */
+function checkTaskPredecessor(
+  tasks: TaskRow[],
+  taskId: number | null,
+  projectId: number,
+  groupId: number | null,
+  predecessorId: number,
+): void {
+  const pred = tasks.find((t) => t.id === predecessorId);
+  if (!pred) throw new Error("先行タスクが見つかりません");
+  if (pred.projectId !== projectId || (pred.groupId ?? null) !== groupId) {
+    throw new Error("先行タスクは同じパック内から選んでください");
+  }
+  if (taskId != null) {
+    if (predecessorId === taskId) {
+      throw new Error("自分自身を先行タスクにはできません");
+    }
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const seen = new Set<number>();
+    let cur: number | null = predecessorId;
+    while (cur != null && !seen.has(cur)) {
+      if (cur === taskId) {
+        throw new Error("依存が循環するため、この先行タスクは設定できません");
+      }
+      seen.add(cur);
+      cur = byId.get(cur)?.predecessorId ?? null;
+    }
+  }
+}
+
+/**
+ * Validates a pack predecessor (finish-to-start dependency): the
+ * predecessor must be another pack in the same project, and following
+ * the chain from it must never lead back to the pack itself (no cycles).
+ */
+function checkPredecessor(
+  groups: GroupRow[],
+  groupId: number | null,
+  projectId: number,
+  predecessorId: number,
+): void {
+  const pred = groups.find((g) => g.id === predecessorId);
+  if (!pred) throw new Error("先行パックが見つかりません");
+  if (pred.projectId !== projectId) {
+    throw new Error("先行パックは同じプロジェクト内から選んでください");
+  }
+  if (groupId != null) {
+    if (predecessorId === groupId) {
+      throw new Error("自分自身を先行パックにはできません");
+    }
+    const byId = new Map(groups.map((g) => [g.id, g]));
+    const seen = new Set<number>();
+    let cur: number | null = predecessorId;
+    while (cur != null && !seen.has(cur)) {
+      if (cur === groupId) {
+        throw new Error("依存が循環するため、この先行パックは設定できません");
+      }
+      seen.add(cur);
+      cur = byId.get(cur)?.predecessorId ?? null;
+    }
+  }
+}
+
+const okResponse = z.object({ ok: z.literal(true) });
+const idResponse = z.object({ id: z.number() });
+
+export const Actions = {
+  getState: defineAction({
+    description:
+      "Returns the full bucket-model state: projects, members, groups, tasks, day buckets, uncertain works, approval requests and their history rounds.",
+    request: z.object({}),
+    response: z.object({
+      projects: z.array(projectShape),
+      members: z.array(memberShape),
+      groups: z.array(groupShape),
+      tasks: z.array(taskShape),
+      dayBuckets: z.array(dayBucketShape),
+      uncertainWorks: z.array(uncertainShape),
+      approvals: z.array(approvalShape),
+      approvalRounds: z.array(approvalRoundShape),
+      frameChanges: z.array(frameChangeShape),
+      calendarDays: z.array(calendarDayShape),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const [
+        projects,
+        members,
+        groups,
+        tasks,
+        dayBuckets,
+        uncertainWorks,
+        approvals,
+        approvalRounds,
+        frameChanges,
+        calendarDays,
+      ] = await Promise.all([
+        db.select().from(schema.projects).orderBy(asc(schema.projects.id)),
+        db.select().from(schema.members).orderBy(asc(schema.members.id)),
+        db.select().from(schema.bucketGroups).orderBy(asc(schema.bucketGroups.id)),
+        db.select().from(schema.tasks).orderBy(asc(schema.tasks.id)),
+        db.select().from(schema.dayBuckets).orderBy(asc(schema.dayBuckets.id)),
+        db.select().from(schema.uncertainWorks).orderBy(asc(schema.uncertainWorks.id)),
+        db.select().from(schema.approvalRequests).orderBy(asc(schema.approvalRequests.id)),
+        db.select().from(schema.approvalRounds).orderBy(asc(schema.approvalRounds.id)),
+        db.select().from(schema.packFrameChanges).orderBy(asc(schema.packFrameChanges.id)),
+        db.select().from(schema.calendarDays).orderBy(asc(schema.calendarDays.date)),
+      ]);
+      return {
+        projects: projects.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        members: members.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        groups: groups.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        tasks: tasks.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        dayBuckets,
+        uncertainWorks: uncertainWorks.map((r) => ({
+          ...r,
+          createdAt: r.createdAt.toISOString(),
+        })),
+        approvals: approvals.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        approvalRounds: approvalRounds.map((r) => ({
+          ...r,
+          submittedAt: r.submittedAt.toISOString(),
+          decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null,
+        })),
+        frameChanges: frameChanges.map((r) => ({
+          ...r,
+          createdAt: r.createdAt.toISOString(),
+        })),
+        calendarDays,
+      };
+    },
+  }),
+
+  createProject: defineAction({
+    description: "Creates a project with the given name.",
+    request: z.object({ name: z.string().trim().min(1).max(80) }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .insert(schema.projects)
+        .values({ name: args.name })
+        .returning({ id: schema.projects.id });
+      if (!row) throw new Error("createProject: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteProject: defineAction({
+    description: "Deletes a project and everything that belongs to it.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const reqs = await db
+        .select({ id: schema.approvalRequests.id })
+        .from(schema.approvalRequests)
+        .where(eq(schema.approvalRequests.projectId, args.id));
+      for (const r of reqs) {
+        await db.delete(schema.approvalRounds).where(eq(schema.approvalRounds.requestId, r.id));
+      }
+      await db.delete(schema.approvalRequests).where(eq(schema.approvalRequests.projectId, args.id));
+      await db.delete(schema.uncertainWorks).where(eq(schema.uncertainWorks.projectId, args.id));
+      await db.delete(schema.tasks).where(eq(schema.tasks.projectId, args.id));
+      const projGroups = await db
+        .select({ id: schema.bucketGroups.id })
+        .from(schema.bucketGroups)
+        .where(eq(schema.bucketGroups.projectId, args.id));
+      for (const g of projGroups) {
+        await db
+          .delete(schema.packFrameChanges)
+          .where(eq(schema.packFrameChanges.groupId, g.id));
+      }
+      await db.delete(schema.bucketGroups).where(eq(schema.bucketGroups.projectId, args.id));
+      await db.delete(schema.projects).where(eq(schema.projects.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  createMember: defineAction({
+    description: "Adds a person (leader or member) to the roster.",
+    request: z.object({
+      name: z.string().trim().min(1).max(40),
+      role: z.enum(["leader", "member"]),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .insert(schema.members)
+        .values({ name: args.name, role: args.role })
+        .returning({ id: schema.members.id });
+      if (!row) throw new Error("createMember: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteMember: defineAction({
+    description: "Removes a person from the roster and clears their assignments.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.tasks)
+        .set({ assigneeId: null })
+        .where(eq(schema.tasks.assigneeId, args.id));
+      await db
+        .update(schema.uncertainWorks)
+        .set({ assigneeId: null })
+        .where(eq(schema.uncertainWorks.assigneeId, args.id));
+      await db.delete(schema.dayBuckets).where(eq(schema.dayBuckets.memberId, args.id));
+      await db.delete(schema.members).where(eq(schema.members.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  createGroup: defineAction({
+    description:
+      "Creates a bucket group (deliverable container) with the leader's frame, due date and optional predecessor pack (finish-to-start).",
+    request: z.object({
+      projectId: z.number().int().positive(),
+      name: z.string().trim().min(1).max(80),
+      frame: halfStep(0.5, 100),
+      dueDate: dateStr.nullable().optional(),
+      predecessorId: z.number().int().positive().nullable().optional(),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      if (args.predecessorId != null) {
+        const groups = await db.select().from(schema.bucketGroups);
+        checkPredecessor(groups, null, args.projectId, args.predecessorId);
+      }
+      const [row] = await db
+        .insert(schema.bucketGroups)
+        .values({
+          projectId: args.projectId,
+          name: args.name,
+          frame: args.frame,
+          dueDate: args.dueDate ?? null,
+          predecessorId: args.predecessorId ?? null,
+        })
+        .returning({ id: schema.bucketGroups.id });
+      if (!row) throw new Error("createGroup: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateGroup: defineAction({
+    description:
+      "Edits a bucket group's name, frame, due date or predecessor pack (validated against cycles). When the frame changes, the change is appended to the pack's frame-change history with the changer and an optional reason comment.",
+    request: z.object({
+      id: z.number().int().positive(),
+      name: z.string().trim().min(1).max(80).optional(),
+      frame: halfStep(0.5, 100).optional(),
+      dueDate: dateStr.nullable().optional(),
+      predecessorId: z.number().int().positive().nullable().optional(),
+      changedById: z.number().int().positive().nullable().optional(),
+      frameComment: z.string().trim().max(300).nullable().optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const [before] = await db
+        .select()
+        .from(schema.bucketGroups)
+        .where(eq(schema.bucketGroups.id, args.id));
+      if (!before) throw new Error("対象パックが見つかりません");
+      const patch: Partial<{
+        name: string;
+        frame: number;
+        dueDate: string | null;
+        predecessorId: number | null;
+      }> = {};
+      if (args.name !== undefined) patch.name = args.name;
+      if (args.frame !== undefined) patch.frame = args.frame;
+      if (args.dueDate !== undefined) patch.dueDate = args.dueDate;
+      if (args.predecessorId !== undefined) {
+        if (args.predecessorId != null) {
+          const groups = await db.select().from(schema.bucketGroups);
+          checkPredecessor(groups, args.id, before.projectId, args.predecessorId);
+        }
+        patch.predecessorId = args.predecessorId;
+      }
+      if (Object.keys(patch).length > 0) {
+        await db.update(schema.bucketGroups).set(patch).where(eq(schema.bucketGroups.id, args.id));
+      }
+      if (args.frame !== undefined && args.frame !== before.frame) {
+        await db.insert(schema.packFrameChanges).values({
+          groupId: args.id,
+          oldFrame: before.frame,
+          newFrame: args.frame,
+          changedById: args.changedById ?? null,
+          comment: args.frameComment ?? null,
+        });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteGroup: defineAction({
+    description:
+      "Deletes a bucket group; its tasks fall back to the project pool and packs that depended on it lose their predecessor.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.tasks).set({ groupId: null }).where(eq(schema.tasks.groupId, args.id));
+      await db
+        .update(schema.uncertainWorks)
+        .set({ groupId: null })
+        .where(eq(schema.uncertainWorks.groupId, args.id));
+      await db
+        .update(schema.bucketGroups)
+        .set({ predecessorId: null })
+        .where(eq(schema.bucketGroups.predecessorId, args.id));
+      await db
+        .delete(schema.packFrameChanges)
+        .where(eq(schema.packFrameChanges.groupId, args.id));
+      await db.delete(schema.bucketGroups).where(eq(schema.bucketGroups.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  createTask: defineAction({
+    description:
+      "Creates a task directly (leader path): into a group or the project pool, with volume, difficulty, the leader's pre-estimate and an optional predecessor task in the same pack.",
+    request: z.object({
+      projectId: z.number().int().positive(),
+      groupId: z.number().int().positive().nullable().optional(),
+      title: z.string().trim().min(1).max(120),
+      volume: volumeEnum,
+      difficulty: difficultyEnum,
+      preEstimate: halfStep(0.5, 1).nullable().optional(),
+      priority: z.number().int().min(1).max(999).optional(),
+      predecessorId: z.number().int().positive().nullable().optional(),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      if (args.predecessorId != null) {
+        const tasks = await db.select().from(schema.tasks);
+        checkTaskPredecessor(
+          tasks,
+          null,
+          args.projectId,
+          args.groupId ?? null,
+          args.predecessorId,
+        );
+      }
+      const [row] = await db
+        .insert(schema.tasks)
+        .values({
+          projectId: args.projectId,
+          groupId: args.groupId ?? null,
+          title: args.title,
+          volume: args.volume,
+          difficulty: args.difficulty,
+          preEstimate: args.preEstimate ?? null,
+          priority: args.priority ?? 100,
+          predecessorId: args.predecessorId ?? null,
+          status: "pool",
+        })
+        .returning({ id: schema.tasks.id });
+      if (!row) throw new Error("createTask: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateTask: defineAction({
+    description:
+      "Edits a task's title, volume, difficulty, pre-estimate, priority, group or predecessor task (validated against cycles). Moving a task to another pack clears a predecessor that no longer belongs to the same pack.",
+    request: z.object({
+      id: z.number().int().positive(),
+      title: z.string().trim().min(1).max(120).optional(),
+      volume: volumeEnum.optional(),
+      difficulty: difficultyEnum.optional(),
+      preEstimate: halfStep(0.5, 1).nullable().optional(),
+      priority: z.number().int().min(1).max(999).optional(),
+      groupId: z.number().int().positive().nullable().optional(),
+      predecessorId: z.number().int().positive().nullable().optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const patch: Record<string, unknown> = {};
+      if (args.title !== undefined) patch.title = args.title;
+      if (args.volume !== undefined) patch.volume = args.volume;
+      if (args.difficulty !== undefined) patch.difficulty = args.difficulty;
+      if (args.preEstimate !== undefined) patch.preEstimate = args.preEstimate;
+      if (args.priority !== undefined) patch.priority = args.priority;
+      if (args.groupId !== undefined) patch.groupId = args.groupId;
+      if (args.predecessorId !== undefined || args.groupId !== undefined) {
+        const tasks = await db.select().from(schema.tasks);
+        const self = tasks.find((t) => t.id === args.id);
+        if (!self) throw new Error("対象タスクが見つかりません");
+        const effectiveGroupId =
+          args.groupId !== undefined ? args.groupId : (self.groupId ?? null);
+        if (args.predecessorId !== undefined) {
+          if (args.predecessorId != null) {
+            checkTaskPredecessor(
+              tasks,
+              args.id,
+              self.projectId,
+              effectiveGroupId,
+              args.predecessorId,
+            );
+          }
+          patch.predecessorId = args.predecessorId;
+        } else if ((self.groupId ?? null) !== effectiveGroupId) {
+          // The task moved packs: a predecessor from the old pack no
+          // longer applies.
+          patch.predecessorId = null;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        await db.update(schema.tasks).set(patch).where(eq(schema.tasks.id, args.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteTask: defineAction({
+    description: "Deletes a task; tasks that depended on it lose their predecessor.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.tasks)
+        .set({ predecessorId: null })
+        .where(eq(schema.tasks.predecessorId, args.id));
+      await db.delete(schema.tasks).where(eq(schema.tasks.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  pullTask: defineAction({
+    description:
+      "Pull model: a member pulls a pool/group task into their own day bucket and sets the re-estimate.",
+    request: z.object({
+      taskId: z.number().int().positive(),
+      memberId: z.number().int().positive(),
+      date: dateStr,
+      reEstimate: halfStep(0.5, 3),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.tasks)
+        .set({
+          status: "assigned",
+          assigneeId: args.memberId,
+          plannedDate: args.date,
+          reEstimate: args.reEstimate,
+        })
+        .where(eq(schema.tasks.id, args.taskId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setReEstimate: defineAction({
+    description: "Updates the re-estimate on an assigned task.",
+    request: z.object({
+      taskId: z.number().int().positive(),
+      reEstimate: halfStep(0.5, 3),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.tasks)
+        .set({ reEstimate: args.reEstimate })
+        .where(eq(schema.tasks.id, args.taskId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  unassignTask: defineAction({
+    description: "Returns an assigned task to the pool, clearing assignee and plan date.",
+    request: z.object({ taskId: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.tasks)
+        .set({ status: "pool", assigneeId: null, plannedDate: null })
+        .where(eq(schema.tasks.id, args.taskId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  completeTask: defineAction({
+    description: "Marks a task done and records the actual buckets spent.",
+    request: z.object({
+      taskId: z.number().int().positive(),
+      actual: halfStep(0, 5),
+      date: dateStr,
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.tasks)
+        .set({ status: "done", actual: args.actual, completedDate: args.date })
+        .where(eq(schema.tasks.id, args.taskId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  closeTaskWithFollowUp: defineAction({
+    description:
+      "Closes an unfinished task for the day with its actual, and optionally spawns a linked follow-up task for the remainder (chain preserved via parentTaskId).",
+    request: z.object({
+      taskId: z.number().int().positive(),
+      actual: halfStep(0, 5),
+      date: dateStr,
+      followUpTitle: z.string().trim().min(1).max(120).nullable().optional(),
+      followUpPreEstimate: halfStep(0.5, 1).nullable().optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const [orig] = await db
+        .select()
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, args.taskId));
+      if (!orig) throw new Error("対象タスクが見つかりません");
+      await db
+        .update(schema.tasks)
+        .set({ status: "closed", actual: args.actual, completedDate: args.date })
+        .where(eq(schema.tasks.id, args.taskId));
+      if (args.followUpTitle) {
+        await db.insert(schema.tasks).values({
+          projectId: orig.projectId,
+          groupId: orig.groupId,
+          title: args.followUpTitle,
+          volume: orig.volume,
+          difficulty: orig.difficulty,
+          preEstimate: args.followUpPreEstimate ?? orig.preEstimate,
+          priority: orig.priority,
+          status: "pool",
+          parentTaskId: orig.id,
+        });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setDayCapacity: defineAction({
+    description:
+      "Sets a member's bucket capacity for one date (1 normally; 0 or 0.5 on exception days).",
+    request: z.object({
+      memberId: z.number().int().positive(),
+      date: dateStr,
+      capacity: z.union([z.literal(0), z.literal(0.5), z.literal(1)]),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.dayBuckets)
+        .where(eq(schema.dayBuckets.memberId, args.memberId));
+      const existing = rows.find((r) => r.date === args.date);
+      if (existing) {
+        await db
+          .update(schema.dayBuckets)
+          .set({ capacity: args.capacity })
+          .where(eq(schema.dayBuckets.id, existing.id));
+      } else {
+        await db.insert(schema.dayBuckets).values({
+          memberId: args.memberId,
+          date: args.date,
+          capacity: args.capacity,
+        });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  createUncertain: defineAction({
+    description:
+      "Creates an uncertain work item with a budget cap (max 3 buckets), tracked as LOE outside EVM.",
+    request: z.object({
+      projectId: z.number().int().positive(),
+      groupId: z.number().int().positive().nullable().optional(),
+      title: z.string().trim().min(1).max(120),
+      budget: halfStep(0.5, 3),
+      assigneeId: z.number().int().positive().nullable().optional(),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .insert(schema.uncertainWorks)
+        .values({
+          projectId: args.projectId,
+          groupId: args.groupId ?? null,
+          title: args.title,
+          budget: args.budget,
+          assigneeId: args.assigneeId ?? null,
+        })
+        .returning({ id: schema.uncertainWorks.id });
+      if (!row) throw new Error("createUncertain: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateUncertain: defineAction({
+    description: "Updates an uncertain work item's consumed buckets, assignee or status.",
+    request: z.object({
+      id: z.number().int().positive(),
+      consumed: halfStep(0, 30).optional(),
+      assigneeId: z.number().int().positive().nullable().optional(),
+      status: z.enum(["active", "converted", "done"]).optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const patch: Record<string, unknown> = {};
+      if (args.consumed !== undefined) patch.consumed = args.consumed;
+      if (args.assigneeId !== undefined) patch.assigneeId = args.assigneeId;
+      if (args.status !== undefined) patch.status = args.status;
+      if (Object.keys(patch).length > 0) {
+        await db.update(schema.uncertainWorks).set(patch).where(eq(schema.uncertainWorks.id, args.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteUncertain: defineAction({
+    description: "Deletes an uncertain work item.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.uncertainWorks).where(eq(schema.uncertainWorks.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  requestAddition: defineAction({
+    description:
+      "Submits a leader-approval request to add a new task or uncertain work item, with an optional applicant comment; opens round 1 of the request's history.",
+    request: z.object({
+      kind: z.enum(["task", "uncertain"]),
+      projectId: z.number().int().positive(),
+      groupId: z.number().int().positive().nullable().optional(),
+      title: z.string().trim().min(1).max(120),
+      volume: volumeEnum.nullable().optional(),
+      difficulty: difficultyEnum.nullable().optional(),
+      buckets: halfStep(0.5, 3).nullable().optional(),
+      requestedById: z.number().int().positive().nullable().optional(),
+      comment: z.string().trim().max(500).nullable().optional(),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .insert(schema.approvalRequests)
+        .values({
+          kind: args.kind,
+          projectId: args.projectId,
+          groupId: args.groupId ?? null,
+          title: args.title,
+          volume: args.volume ?? null,
+          difficulty: args.difficulty ?? null,
+          buckets: args.buckets ?? null,
+          requestedById: args.requestedById ?? null,
+          status: "pending",
+        })
+        .returning({ id: schema.approvalRequests.id });
+      if (!row) throw new Error("requestAddition: insert returned no rows");
+      await db.insert(schema.approvalRounds).values({
+        requestId: row.id,
+        round: 1,
+        comment: args.comment ?? null,
+        submittedById: args.requestedById ?? null,
+      });
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  resolveApproval: defineAction({
+    description:
+      "Leader approves or rejects an addition request, recording the decider, decision time and an optional decision comment on the current round; approval materializes the task (pool) or uncertain work item.",
+    request: z.object({
+      id: z.number().int().positive(),
+      approve: z.boolean(),
+      comment: z.string().trim().max(500).nullable().optional(),
+      decidedById: z.number().int().positive().nullable().optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const [req] = await db
+        .select()
+        .from(schema.approvalRequests)
+        .where(eq(schema.approvalRequests.id, args.id));
+      if (!req) throw new Error("申請が見つかりません");
+      if (req.status !== "pending") throw new Error("この申請はすでに処理済みです");
+      await db
+        .update(schema.approvalRequests)
+        .set({ status: args.approve ? "approved" : "rejected" })
+        .where(eq(schema.approvalRequests.id, args.id));
+      const rounds = await db
+        .select()
+        .from(schema.approvalRounds)
+        .where(eq(schema.approvalRounds.requestId, args.id));
+      const open = rounds.find((r) => r.decision == null);
+      const decisionFields = {
+        decision: (args.approve ? "approved" : "rejected") as "approved" | "rejected",
+        decisionComment: args.comment ?? null,
+        decidedById: args.decidedById ?? null,
+        decidedAt: new Date(),
+      };
+      if (open) {
+        await db
+          .update(schema.approvalRounds)
+          .set(decisionFields)
+          .where(eq(schema.approvalRounds.id, open.id));
+      } else {
+        // Legacy request without rounds: record the decision as a round
+        // so the history is complete from here on.
+        await db.insert(schema.approvalRounds).values({
+          requestId: args.id,
+          round: rounds.length + 1,
+          comment: null,
+          submittedById: req.requestedById,
+          submittedAt: req.createdAt,
+          ...decisionFields,
+        });
+      }
+      if (args.approve) {
+        if (req.kind === "task") {
+          await db.insert(schema.tasks).values({
+            projectId: req.projectId,
+            groupId: req.groupId,
+            title: req.title,
+            volume: req.volume ?? "medium",
+            difficulty: req.difficulty ?? "medium",
+            preEstimate: req.buckets != null ? Math.min(req.buckets, 1) : null,
+            status: "pool",
+          });
+        } else {
+          await db.insert(schema.uncertainWorks).values({
+            projectId: req.projectId,
+            groupId: req.groupId,
+            title: req.title,
+            budget: req.buckets ?? 1,
+            status: "active",
+          });
+        }
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  resubmitApproval: defineAction({
+    description:
+      "Resubmits a rejected addition request with revised content and a new applicant comment; appends a new round to the request's history (past rejections and their comments are preserved) and returns it to pending.",
+    request: z.object({
+      id: z.number().int().positive(),
+      title: z.string().trim().min(1).max(120),
+      volume: volumeEnum.nullable().optional(),
+      difficulty: difficultyEnum.nullable().optional(),
+      buckets: halfStep(0.5, 3).nullable().optional(),
+      groupId: z.number().int().positive().nullable().optional(),
+      comment: z.string().trim().max(500).nullable().optional(),
+      requestedById: z.number().int().positive().nullable().optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const [req] = await db
+        .select()
+        .from(schema.approvalRequests)
+        .where(eq(schema.approvalRequests.id, args.id));
+      if (!req) throw new Error("申請が見つかりません");
+      if (req.status !== "rejected") {
+        throw new Error("再申請できるのは否決された申請だけです");
+      }
+      const patch: Record<string, unknown> = { title: args.title, status: "pending" };
+      if (args.volume !== undefined) patch.volume = args.volume;
+      if (args.difficulty !== undefined) patch.difficulty = args.difficulty;
+      if (args.buckets !== undefined) patch.buckets = args.buckets;
+      if (args.groupId !== undefined) patch.groupId = args.groupId;
+      await db
+        .update(schema.approvalRequests)
+        .set(patch)
+        .where(eq(schema.approvalRequests.id, args.id));
+      const rounds = await db
+        .select()
+        .from(schema.approvalRounds)
+        .where(eq(schema.approvalRounds.requestId, args.id));
+      const nextRound = rounds.reduce((m, r) => Math.max(m, r.round), 0) + 1;
+      await db.insert(schema.approvalRounds).values({
+        requestId: args.id,
+        round: nextRound,
+        comment: args.comment ?? null,
+        submittedById: args.requestedById ?? req.requestedById,
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setCalendarDay: defineAction({
+    description:
+      "Sets or clears a working-calendar override for one date: holiday （祝日）, dayoff （非勤務日） or working （勤務日として上書き）; null clears the override and restores the default weekend rule. Display and date-calculation aid only — it never blocks work on that day.",
+    request: z.object({
+      date: dateStr,
+      kind: z.enum(["holiday", "dayoff", "working"]).nullable(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.calendarDays)
+        .where(eq(schema.calendarDays.date, args.date));
+      const existing = rows[0];
+      if (args.kind == null) {
+        if (existing) {
+          await db.delete(schema.calendarDays).where(eq(schema.calendarDays.id, existing.id));
+        }
+      } else if (existing) {
+        await db
+          .update(schema.calendarDays)
+          .set({ kind: args.kind })
+          .where(eq(schema.calendarDays.id, existing.id));
+      } else {
+        await db.insert(schema.calendarDays).values({ date: args.date, kind: args.kind });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+} satisfies ActionsModule;

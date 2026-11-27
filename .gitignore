@@ -1,0 +1,7 @@
+node_modules/
+*.db
+client/dist/
+client/dist-cvm/
+server/dist/
+*.tsbuildinfo
+*.muse-github-snapshot-sync.json
