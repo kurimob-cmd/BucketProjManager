@@ -12,8 +12,8 @@ Tooltip,
 XAxis,
 YAxis,
 } from "recharts";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
+import { actionFields } from "./fields";
 import {
 DIFFICULTY_LABEL,
 PROGRESS_STATUS_LABEL,

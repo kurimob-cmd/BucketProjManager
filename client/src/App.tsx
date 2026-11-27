@@ -4,7 +4,6 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api } from "./api";
 import { computeAlerts, type State } from "./lib";
 import { AlertsBanner, Card, ErrText, FIELDS } from "./ui";
@@ -12,6 +11,20 @@ import { ApprovalsView, CalendarView, GroupsView, LightningView, MembersView, Pr
 import { MyBucketView } from "./MemberViews";
 
 type Perspective = { kind: "leader" } | { kind: "member"; memberId: number };
+
+// Standalone replacement for the SDK's SafeAreaTopScrim: a plain spacer
+// that reserves the device's top safe-area inset (zero on desktop).
+function SafeAreaTopScrim(props: { backgroundColor: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        backgroundColor: props.backgroundColor,
+        height: "env(safe-area-inset-top)",
+      }}
+    />
+  );
+}
 
 function SetupPanel(props: { state: State }) {
   const qc = useQueryClient();

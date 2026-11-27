@@ -1,20 +1,59 @@
-// Typed RPC client. Types come straight from `server/src/actions.ts` — no
-// codegen. `createActionClient` returns a proxy that POSTs `{action, args}`
-// to `./actions` and returns the typed response.
+// Typed RPC client (standalone fetch implementation).
 //
-// `import type { Actions }` is type-only by design: the client bundle never
-// pulls in any server runtime (bun:sqlite, file APIs, etc.). With
+// Types come straight from `server/src/actions.ts` — no codegen.
+// Calling `api.someAction(args)` POSTs `{action, args}` to `./actions`
+// and resolves with the handler's return value; a server error rejects
+// with an Error carrying the server's message.
+//
+// `import type { Actions }` is type-only by design: the client bundle
+// never pulls in any server runtime (bun:sqlite, file APIs, etc.). With
 // `verbatimModuleSyntax: true`, dropping `type` is a compile error.
 
+import type { z } from "zod";
 import type { Actions } from "../../server/src/actions";
-import { createActionClient } from "@hatch/space-sdk/client";
 
-export const api = createActionClient<typeof Actions>();
+type ActionsMap = typeof Actions;
 
-// Re-exported for convenience so client code can do
-//
-//     import { api, type ApiResponse } from "./api";
-//     type Article = ApiResponse<typeof api, "listArticles">["articles"][number];
-//
-// They are also available directly from "@hatch/space-sdk/client".
-export type { ApiRequest, ApiResponse } from "@hatch/space-sdk/client";
+export type ApiRequest<_Client, K extends keyof ActionsMap> = z.infer<
+  ActionsMap[K]["request"]
+>;
+
+export type ApiResponse<_Client, K extends keyof ActionsMap> = Awaited<
+  ReturnType<ActionsMap[K]["handler"]>
+>;
+
+export type ActionClient = {
+  [K in keyof ActionsMap]: (
+    args: z.infer<ActionsMap[K]["request"]>,
+  ) => Promise<Awaited<ReturnType<ActionsMap[K]["handler"]>>>;
+};
+
+async function callAction(action: string, args: unknown): Promise<unknown> {
+  const res = await fetch("./actions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action, args }),
+  });
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message =
+      data != null &&
+      typeof data === "object" &&
+      "error" in data &&
+      typeof (data as { error: unknown }).error === "string"
+        ? (data as { error: string }).error
+        : `Request failed: ${res.status}`;
+    throw new Error(message);
+  }
+  return data;
+}
+
+export const api: ActionClient = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      if (typeof prop !== "string") return undefined;
+      return (args: unknown) => callAction(prop, args);
+    },
+  },
+) as ActionClient;

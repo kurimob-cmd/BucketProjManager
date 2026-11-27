@@ -21,14 +21,32 @@
 - リーダー: パック管理 / 承認管理 / 稲妻線 / プロジェクト管理（EVM 含む）/ メンバー管理
 - メンバー: バケット管理（今日のバケット、プールからの引き取り、再見積もり、実績入力）+ プロジェクト状況の閲覧
 
+## 起動手順
+
+Bun が必要です。
+
+```sh
+bun install
+bun run build   # クライアントを client/dist にビルド
+bun run start   # http://localhost:3000 で起動
+```
+
+Docker を使う場合:
+
+```sh
+docker compose up --build   # http://localhost:3000 で起動
+```
+
+データは SQLite ファイルに保存されます（既定: `./data/app.db`、環境変数 `DATABASE_PATH` で変更可）。ポートは環境変数 `PORT`（既定: 3000）で変更できます。起動時に `drizzle/` のマイグレーションが自動で適用されます。
+
 ## 技術構成
 
-- クライアント: TypeScript / React 19 / Tailwind CSS 4 / Recharts
-- サーバー・DB: Bun / Drizzle ORM / SQLite
-- Muse の Space ランタイム（`@hatch/space-sdk`）上で動作するプロトタイプです。そのままでは一般的な環境でのビルド・実行はできません
+- クライアント: TypeScript / React 19 / Tailwind CSS 4 / Recharts（Bun.build + bun-plugin-tailwind でバンドル）
+- サーバー・DB: Bun（Bun.serve）/ Drizzle ORM / SQLite（bun:sqlite）
+- クライアントとサーバー間の通信は `POST /actions` の JSON RPC（アクション名 + 引数を zod で検証）
 
 ## 状態
 
-設計を議論しながら作った試作品です。方式そのもの（バケット、パック、二段見積もり、プル型運用、バケット単位の EVM）の検証を目的としています。
+設計を議論しながら作った試作品です。方式そのもの（バケット、パック、二段見積もり、プル型運用、バケット単位の EVM）の検証を目的としています。一般的な環境で単独でビルド・実行できるスタンドアロン版です。
 
-ライセンスは現時点では未設定です。
+ライセンスは MIT ライセンスです（`LICENSE` を参照）。

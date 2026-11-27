@@ -5,7 +5,8 @@
 // are small, single-purpose actions. All bucket quantities are validated
 // as 0.5-step values on the server.
 
-import { defineAction, z, type ActionsModule } from "@hatch/space-sdk";
+import { z } from "zod";
+import { defineAction, type ActionsModule } from "./runtime";
 import { asc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 

@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      DATABASE_PATH: /app/data/app.db
+    volumes:
+      - app-data:/app/data
+
+volumes:
+  app-data:
