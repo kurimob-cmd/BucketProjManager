@@ -6,7 +6,7 @@
 // as 0.5-step values on the server.
 
 import { z } from "zod";
-import { defineAction, type ActionsModule } from "./runtime";
+import { defineAction, type ActionsModule, type Lang } from "./runtime";
 import { asc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 
@@ -25,6 +25,61 @@ const dateStr = z
 
 const volumeEnum = z.enum(["small", "medium", "large"]);
 const difficultyEnum = z.enum(["low", "medium", "high"]);
+
+// User-facing business error messages, localized by the language the
+// client sends with each request (ctx.lang). Internal invariant errors
+// ("insert returned no rows" etc.) stay English-only developer text.
+const ERR = {
+  predTaskNotFound: {
+    ja: "先行タスクが見つかりません",
+    en: "Predecessor task not found",
+  },
+  predTaskSamePack: {
+    ja: "先行タスクは同じパック内から選んでください",
+    en: "Choose the predecessor task from within the same pack",
+  },
+  predTaskSelf: {
+    ja: "自分自身を先行タスクにはできません",
+    en: "A task cannot be its own predecessor",
+  },
+  predTaskCycle: {
+    ja: "依存が循環するため、この先行タスクは設定できません",
+    en: "This predecessor task would create a circular dependency",
+  },
+  predPackNotFound: {
+    ja: "先行パックが見つかりません",
+    en: "Predecessor pack not found",
+  },
+  predPackSameProject: {
+    ja: "先行パックは同じプロジェクト内から選んでください",
+    en: "Choose the predecessor pack from within the same project",
+  },
+  predPackSelf: {
+    ja: "自分自身を先行パックにはできません",
+    en: "A pack cannot be its own predecessor",
+  },
+  predPackCycle: {
+    ja: "依存が循環するため、この先行パックは設定できません",
+    en: "This predecessor pack would create a circular dependency",
+  },
+  packNotFound: { ja: "対象パックが見つかりません", en: "Target pack not found" },
+  taskNotFound: { ja: "対象タスクが見つかりません", en: "Target task not found" },
+  approvalNotFound: { ja: "申請が見つかりません", en: "Request not found" },
+  approvalAlreadyResolved: {
+    ja: "この申請はすでに処理済みです",
+    en: "This request has already been processed",
+  },
+  resubmitOnlyRejected: {
+    ja: "再申請できるのは否決された申請だけです",
+    en: "Only a rejected request can be resubmitted",
+  },
+} as const;
+
+type ErrKey = keyof typeof ERR;
+
+function emsg(lang: Lang, key: ErrKey): string {
+  return ERR[key][lang];
+}
 
 const projectShape = z.object({
   id: z.number(),
@@ -134,6 +189,7 @@ type TaskRow = typeof schema.tasks.$inferSelect;
  * nothing is rescheduled from it.
  */
 function checkTaskPredecessor(
+  lang: Lang,
   tasks: TaskRow[],
   taskId: number | null,
   projectId: number,
@@ -141,20 +197,20 @@ function checkTaskPredecessor(
   predecessorId: number,
 ): void {
   const pred = tasks.find((t) => t.id === predecessorId);
-  if (!pred) throw new Error("先行タスクが見つかりません");
+  if (!pred) throw new Error(emsg(lang, "predTaskNotFound"));
   if (pred.projectId !== projectId || (pred.groupId ?? null) !== groupId) {
-    throw new Error("先行タスクは同じパック内から選んでください");
+    throw new Error(emsg(lang, "predTaskSamePack"));
   }
   if (taskId != null) {
     if (predecessorId === taskId) {
-      throw new Error("自分自身を先行タスクにはできません");
+      throw new Error(emsg(lang, "predTaskSelf"));
     }
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const seen = new Set<number>();
     let cur: number | null = predecessorId;
     while (cur != null && !seen.has(cur)) {
       if (cur === taskId) {
-        throw new Error("依存が循環するため、この先行タスクは設定できません");
+        throw new Error(emsg(lang, "predTaskCycle"));
       }
       seen.add(cur);
       cur = byId.get(cur)?.predecessorId ?? null;
@@ -168,26 +224,27 @@ function checkTaskPredecessor(
  * the chain from it must never lead back to the pack itself (no cycles).
  */
 function checkPredecessor(
+  lang: Lang,
   groups: GroupRow[],
   groupId: number | null,
   projectId: number,
   predecessorId: number,
 ): void {
   const pred = groups.find((g) => g.id === predecessorId);
-  if (!pred) throw new Error("先行パックが見つかりません");
+  if (!pred) throw new Error(emsg(lang, "predPackNotFound"));
   if (pred.projectId !== projectId) {
-    throw new Error("先行パックは同じプロジェクト内から選んでください");
+    throw new Error(emsg(lang, "predPackSameProject"));
   }
   if (groupId != null) {
     if (predecessorId === groupId) {
-      throw new Error("自分自身を先行パックにはできません");
+      throw new Error(emsg(lang, "predPackSelf"));
     }
     const byId = new Map(groups.map((g) => [g.id, g]));
     const seen = new Set<number>();
     let cur: number | null = predecessorId;
     while (cur != null && !seen.has(cur)) {
       if (cur === groupId) {
-        throw new Error("依存が循環するため、この先行パックは設定できません");
+        throw new Error(emsg(lang, "predPackCycle"));
       }
       seen.add(cur);
       cur = byId.get(cur)?.predecessorId ?? null;
@@ -368,7 +425,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       if (args.predecessorId != null) {
         const groups = await db.select().from(schema.bucketGroups);
-        checkPredecessor(groups, null, args.projectId, args.predecessorId);
+        checkPredecessor(ctx.lang, groups, null, args.projectId, args.predecessorId);
       }
       const [row] = await db
         .insert(schema.bucketGroups)
@@ -405,7 +462,7 @@ export const Actions = {
         .select()
         .from(schema.bucketGroups)
         .where(eq(schema.bucketGroups.id, args.id));
-      if (!before) throw new Error("対象パックが見つかりません");
+      if (!before) throw new Error(emsg(ctx.lang, "packNotFound"));
       const patch: Partial<{
         name: string;
         frame: number;
@@ -418,7 +475,7 @@ export const Actions = {
       if (args.predecessorId !== undefined) {
         if (args.predecessorId != null) {
           const groups = await db.select().from(schema.bucketGroups);
-          checkPredecessor(groups, args.id, before.projectId, args.predecessorId);
+          checkPredecessor(ctx.lang, groups, args.id, before.projectId, args.predecessorId);
         }
         patch.predecessorId = args.predecessorId;
       }
@@ -483,6 +540,7 @@ export const Actions = {
       if (args.predecessorId != null) {
         const tasks = await db.select().from(schema.tasks);
         checkTaskPredecessor(
+          ctx.lang,
           tasks,
           null,
           args.projectId,
@@ -536,12 +594,13 @@ export const Actions = {
       if (args.predecessorId !== undefined || args.groupId !== undefined) {
         const tasks = await db.select().from(schema.tasks);
         const self = tasks.find((t) => t.id === args.id);
-        if (!self) throw new Error("対象タスクが見つかりません");
+        if (!self) throw new Error(emsg(ctx.lang, "taskNotFound"));
         const effectiveGroupId =
           args.groupId !== undefined ? args.groupId : (self.groupId ?? null);
         if (args.predecessorId !== undefined) {
           if (args.predecessorId != null) {
             checkTaskPredecessor(
+              ctx.lang,
               tasks,
               args.id,
               self.projectId,
@@ -675,7 +734,7 @@ export const Actions = {
         .select()
         .from(schema.tasks)
         .where(eq(schema.tasks.id, args.taskId));
-      if (!orig) throw new Error("対象タスクが見つかりません");
+      if (!orig) throw new Error(emsg(ctx.lang, "taskNotFound"));
       await db
         .update(schema.tasks)
         .set({ status: "closed", actual: args.actual, completedDate: args.date })
@@ -854,8 +913,8 @@ export const Actions = {
         .select()
         .from(schema.approvalRequests)
         .where(eq(schema.approvalRequests.id, args.id));
-      if (!req) throw new Error("申請が見つかりません");
-      if (req.status !== "pending") throw new Error("この申請はすでに処理済みです");
+      if (!req) throw new Error(emsg(ctx.lang, "approvalNotFound"));
+      if (req.status !== "pending") throw new Error(emsg(ctx.lang, "approvalAlreadyResolved"));
       await db
         .update(schema.approvalRequests)
         .set({ status: args.approve ? "approved" : "rejected" })
@@ -934,9 +993,9 @@ export const Actions = {
         .select()
         .from(schema.approvalRequests)
         .where(eq(schema.approvalRequests.id, args.id));
-      if (!req) throw new Error("申請が見つかりません");
+      if (!req) throw new Error(emsg(ctx.lang, "approvalNotFound"));
       if (req.status !== "rejected") {
-        throw new Error("再申請できるのは否決された申請だけです");
+        throw new Error(emsg(ctx.lang, "resubmitOnlyRejected"));
       }
       const patch: Record<string, unknown> = { title: args.title, status: "pending" };
       if (args.volume !== undefined) patch.volume = args.volume;

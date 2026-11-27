@@ -4,11 +4,12 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { MONTH_NAMES_EN, WEEKDAY_NAMES, getLang, t as i18nT, useLang } from "./i18n";
 import {
-APPROVAL_STATUS_LABEL,
-DIFFICULTY_LABEL,
-STATUS_LABEL,
-VOLUME_LABEL,
+approvalStatusLabels,
+difficultyLabels,
+statusLabels,
+volumeLabels,
 fmtB,
 fmtDateTime,
 frameChangesOf,
@@ -20,7 +21,7 @@ packDependents,
 packGanttRows,
 packReadiness,
 taskDependents,
-DAY_KIND_LABEL,
+dayKindLabels,
 dayKind,
 isWorkingDay,
 taskGanttRows, todayStr,
@@ -55,6 +56,7 @@ function useRefresh() {
 /* ---------------- Group management ---------------- */
 
 function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
+  const { t: tr } = useLang();
   const t = props.task;
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
@@ -102,10 +104,10 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
   return (
     <div className="mt-2 rounded-md bg-[var(--surface-alt)] p-2">
       <label className="block">
-        <span className="text-xs text-[var(--dim)]">タスク名</span>
+        <span className="text-xs text-[var(--dim)]">{tr("leader.taskName")}</span>
         <input
           {...FIELDS.updateTask.title}
-          aria-label="タスク名"
+          aria-label={tr("leader.taskName")}
           className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -119,16 +121,16 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
           onDifficulty={setDifficulty}
         />
         <BucketSelect
-          label="事前見積もり（バケット）"
+          label={tr("leader.initialEstBuckets")}
           value={pre}
           onChange={setPre}
           options={ESTIMATE_OPTIONS}
           allowEmpty
         />
         <label className="block">
-          <span className="text-xs text-[var(--dim)]">優先順位（小さいほど先）</span>
+          <span className="text-xs text-[var(--dim)]">{tr("leader.priorityHint")}</span>
           <input
-            aria-label="優先順位"
+            aria-label={tr("leader.priority")}
             type="number"
             min={1}
             max={999}
@@ -138,9 +140,9 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
           />
         </label>
         <label className="block">
-          <span className="text-xs text-[var(--dim)]">所属（パック／プール）</span>
+          <span className="text-xs text-[var(--dim)]">{tr("leader.belongsTo")}</span>
           <select
-            aria-label="所属"
+            aria-label={tr("leader.belongsToAria")}
             className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
             value={groupId}
             onChange={(e) => {
@@ -148,7 +150,7 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
               setPred("");
             }}
           >
-            <option value="">プール</option>
+            <option value="">{tr("common.pool")}</option>
             {groups.map((g) => (
               <option key={g.id} value={String(g.id)}>
                 {g.name}
@@ -157,14 +159,14 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
           </select>
         </label>
         <label className="block">
-          <span className="text-xs text-[var(--dim)]">先行タスク（同じパック内・任意）</span>
+          <span className="text-xs text-[var(--dim)]">{tr("leader.predTask")}</span>
           <select
-            aria-label="先行タスク"
+            aria-label={tr("leader.predTaskAria")}
             className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
             value={predValue}
             onChange={(e) => setPred(e.target.value)}
           >
-            <option value="">なし（いつでも着手可）</option>
+            <option value="">{tr("common.predNoneReady")}</option>
             {predOptions.map((x) => (
               <option key={x.id} value={String(x.id)}>
                 {x.title}
@@ -181,21 +183,21 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
           disabled={!title.trim() || save.isPending}
           onClick={() => save.mutate()}
         >
-          保存
+          {tr("common.save")}
         </button>
         <button
           type="button"
           className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)]"
           onClick={props.onDone}
         >
-          閉じる
+          {tr("common.close")}
         </button>
         <button
           type="button"
           className="ml-auto rounded-md px-3 py-1.5 text-sm text-[var(--danger)]"
           onClick={() => del.mutate()}
         >
-          削除
+          {tr("common.delete")}
         </button>
       </div>
     </div>
@@ -203,6 +205,7 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
 }
 
 function AddTaskForm(props: { state: State; projectId: number; groupId: number | null }) {
+  const { t } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -242,17 +245,17 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
         className="mt-2 text-sm font-bold text-[var(--accent-ink)]"
         onClick={() => setOpen(true)}
       >
-        ＋ タスクを追加
+        {t("leader.addTask")}
       </button>
     );
   }
   return (
     <div className="mt-2 rounded-md bg-[var(--surface-alt)] p-2">
       <label className="block">
-        <span className="text-xs text-[var(--dim)]">タスク名（最大1バケットに分割）</span>
+        <span className="text-xs text-[var(--dim)]">{t("leader.taskNameSplit")}</span>
         <input
           {...FIELDS.createTask.title}
-          aria-label="タスク名"
+          aria-label={t("leader.taskName")}
           className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -265,11 +268,11 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
           onVolume={setVolume}
           onDifficulty={setDifficulty}
         />
-        <BucketSelect label="事前見積もり" value={pre} onChange={setPre} options={ESTIMATE_OPTIONS} />
+        <BucketSelect label={t("common.initialEstimate")} value={pre} onChange={setPre} options={ESTIMATE_OPTIONS} />
         <label className="block">
-          <span className="text-xs text-[var(--dim)]">優先順位</span>
+          <span className="text-xs text-[var(--dim)]">{t("leader.priority")}</span>
           <input
-            aria-label="優先順位"
+            aria-label={t("leader.priority")}
             type="number"
             min={1}
             max={999}
@@ -279,14 +282,14 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
           />
         </label>
         <label className="block">
-          <span className="text-xs text-[var(--dim)]">先行タスク（同じパック内・任意）</span>
+          <span className="text-xs text-[var(--dim)]">{t("leader.predTask")}</span>
           <select
-            aria-label="先行タスク"
+            aria-label={t("leader.predTaskAria")}
             className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
             value={pred}
             onChange={(e) => setPred(e.target.value)}
           >
-            <option value="">なし（いつでも着手可）</option>
+            <option value="">{t("common.predNoneReady")}</option>
             {predOptions.map((x) => (
               <option key={x.id} value={String(x.id)}>
                 {x.title}
@@ -303,20 +306,20 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
           disabled={!title.trim() || add.isPending}
           onClick={() => {
             if (!title.trim()) {
-              setErr("タスク名を入力してください");
+              setErr(t("leader.enterTaskName"));
               return;
             }
             add.mutate();
           }}
         >
-          追加
+          {t("common.add")}
         </button>
         <button
           type="button"
           className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)]"
           onClick={() => setOpen(false)}
         >
-          キャンセル
+          {t("common.cancel")}
         </button>
       </div>
     </div>
@@ -324,6 +327,7 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
 }
 
 function GroupCard(props: { state: State; group: Group }) {
+  const { t: tr } = useLang();
   const refresh = useRefresh();
   const g = props.group;
   const [err, setErr] = useState<string | null>(null);
@@ -382,26 +386,28 @@ function GroupCard(props: { state: State; group: Group }) {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="text-base font-bold text-[var(--text)]">{g.name}</h3>
         <span className="num text-sm text-[var(--dim)]">
-          枠 {fmtB(g.frame)} ／ 中身の事前見積もり合計 {fmtB(sum)}
+          {tr("leader.frameLine", { frame: fmtB(g.frame), sum: fmtB(sum) })}
         </span>
-        {g.dueDate ? <span className="text-sm text-[var(--dim)]">期日 {g.dueDate}</span> : null}
+        {g.dueDate ? (
+          <span className="text-sm text-[var(--dim)]">{tr("leader.dueLine", { date: g.dueDate })}</span>
+        ) : null}
         <span className="text-sm text-[var(--dim)]">
-          完了 {doneCount}/{tasks.length}
+          {tr("leader.doneLine", { done: doneCount, total: tasks.length })}
         </span>
         {predName ? (
-          <span className="text-sm text-[var(--dim)]">先行：{predName}</span>
+          <span className="text-sm text-[var(--dim)]">{tr("leader.predLine", { name: predName })}</span>
         ) : null}
         {readiness.done ? (
           <span className="rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--ok)]">
-            完了
+            {tr("leader.badgeDone")}
           </span>
         ) : readiness.ready ? (
           <span className="rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--ok)]">
-            開始可能
+            {tr("leader.badgeCanStart")}
           </span>
         ) : (
           <span className="rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--danger)]">
-            先行待ち（{readiness.waitingOn}）
+            {tr("leader.badgeWaiting", { name: readiness.waitingOn ?? "" })}
           </span>
         )}
         <button
@@ -409,12 +415,16 @@ function GroupCard(props: { state: State; group: Group }) {
           className="ml-auto text-sm text-[var(--accent-ink)] underline"
           onClick={() => setEditing((v) => !v)}
         >
-          パックを編集
+          {tr("leader.editPack")}
         </button>
       </div>
       {over ? (
         <p className="mt-1 rounded-md border border-[var(--danger)] px-2 py-1 text-sm font-bold text-[var(--danger)]">
-          枠超過のシグナル：合計 {fmtB(sum)} が枠 {fmtB(g.frame)} を {fmtB(sum - g.frame)} 上回っています
+          {tr("leader.overSignal", {
+            sum: fmtB(sum),
+            frame: fmtB(g.frame),
+            over: fmtB(sum - g.frame),
+          })}
         </p>
       ) : null}
       <div className="mt-1">
@@ -423,12 +433,12 @@ function GroupCard(props: { state: State; group: Group }) {
           className="text-xs text-[var(--accent-ink)] underline"
           onClick={() => setShowFrameHistory((v) => !v)}
         >
-          枠の変更履歴（{frameChanges.length}件）
+          {tr("leader.frameHistory", { n: frameChanges.length })}
         </button>
         {showFrameHistory ? (
           frameChanges.length === 0 ? (
             <p className="mt-1 text-xs text-[var(--dim)]">
-              変更履歴はありません。現在の枠 {fmtB(g.frame)} が初期値です（EVMのベースラインは動いていません）。
+              {tr("leader.frameHistoryNone", { frame: fmtB(g.frame) })}
             </p>
           ) : (
             <ul className="mt-1 space-y-1">
@@ -438,16 +448,24 @@ function GroupCard(props: { state: State; group: Group }) {
                 .map((c) => (
                   <li key={c.id} className="text-xs text-[var(--dim)]">
                     <span className="num font-bold text-[var(--text)]">
-                      枠 {fmtB(c.oldFrame)} → {fmtB(c.newFrame)}
+                      {tr("leader.frameChangeItem", {
+                        old: fmtB(c.oldFrame),
+                        new: fmtB(c.newFrame),
+                      })}
                     </span>
                     {c.changedById != null
-                      ? `　変更者 ${props.state.members.find((m) => m.id === c.changedById)?.name ?? "?"}`
+                      ? `${tr("ui.metaSep")}${tr("leader.changedBy", {
+                          name:
+                            props.state.members.find((m) => m.id === c.changedById)?.name ?? "?",
+                        })}`
                       : ""}
-                    {`　${fmtDateTime(c.createdAt)}`}
+                    {`${tr("ui.metaSep")}${fmtDateTime(c.createdAt)}`}
                     {c.comment ? (
                       <>
                         <br />
-                        <span className="text-[var(--text)]">「{c.comment}」</span>
+                        <span className="text-[var(--text)]">
+                          {tr("common.quoted", { text: c.comment })}
+                        </span>
                       </>
                     ) : null}
                   </li>
@@ -460,25 +478,25 @@ function GroupCard(props: { state: State; group: Group }) {
         <div className="mt-2 rounded-md bg-[var(--surface-alt)] p-2">
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">成果物名</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.deliverableName")}</span>
               <input
                 {...FIELDS.updateGroup.name}
-                aria-label="成果物名"
+                aria-label={tr("leader.deliverableName")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             <BucketSelect
-              label="枠（総バケット数）"
+              label={tr("leader.frameTotal")}
               value={frame}
               onChange={setFrame}
               options={[0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9, 10]}
             />
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">期日</span>
+              <span className="text-xs text-[var(--dim)]">{tr("common.dueDate")}</span>
               <input
-                aria-label="期日"
+                aria-label={tr("common.dueDate")}
                 type="date"
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={due}
@@ -486,14 +504,14 @@ function GroupCard(props: { state: State; group: Group }) {
               />
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">先行パック（完了したら開始できる）</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.predPackEdit")}</span>
               <select
-                aria-label="先行パック"
+                aria-label={tr("leader.predPackAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={pred}
                 onChange={(e) => setPred(e.target.value)}
               >
-                <option value="">なし（いつでも開始可）</option>
+                <option value="">{tr("common.predNoneStart")}</option>
                 {predOptions.map((x) => (
                   <option key={x.id} value={String(x.id)}>
                     {x.name}
@@ -502,20 +520,20 @@ function GroupCard(props: { state: State; group: Group }) {
               </select>
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">枠の変更理由（枠を変える場合・任意）</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.frameReason")}</span>
               <input
                 {...FIELDS.updateGroup.frameComment}
-                aria-label="枠の変更理由"
+                aria-label={tr("leader.frameReasonAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={frameComment}
                 onChange={(e) => setFrameComment(e.target.value)}
-                placeholder="例：中身の合計が枠を超えたため"
+                placeholder={tr("leader.frameReasonPh")}
               />
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">変更者（枠の変更履歴用）</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.changer")}</span>
               <select
-                aria-label="変更者"
+                aria-label={tr("leader.changerAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={changerId}
                 onChange={(e) => setChangerId(e.target.value)}
@@ -536,14 +554,14 @@ function GroupCard(props: { state: State; group: Group }) {
               disabled={!name.trim() || save.isPending}
               onClick={() => save.mutate()}
             >
-              保存
+              {tr("common.save")}
             </button>
             <button
               type="button"
               className="ml-auto rounded-md px-3 py-1.5 text-sm text-[var(--danger)]"
               onClick={() => del.mutate()}
             >
-              パックを削除（タスクはプールへ）
+              {tr("leader.deletePack")}
             </button>
           </div>
         </div>
@@ -558,15 +576,17 @@ function GroupCard(props: { state: State; group: Group }) {
                 className="ml-auto shrink-0 text-xs text-[var(--accent-ink)] underline"
                 onClick={() => setEditTaskId(editTaskId === t.id ? null : t.id)}
               >
-                編集
+                {tr("common.edit")}
               </button>
             </div>
             <TaskMeta task={t} />
             <TaskReadinessBadge state={props.state} task={t} />
             {t.assigneeId != null ? (
               <span className="text-xs text-[var(--dim)]">
-                　担当 {props.state.members.find((m) => m.id === t.assigneeId)?.name ?? "?"}
-                {t.plannedDate ? `・${t.plannedDate}` : ""}
+                {tr("common.assignee", {
+                  name: props.state.members.find((m) => m.id === t.assigneeId)?.name ?? "?",
+                })}
+                {t.plannedDate ? `${tr("ui.dotSep")}${t.plannedDate}` : ""}
               </span>
             ) : null}
             {editTaskId === t.id ? (
@@ -575,9 +595,7 @@ function GroupCard(props: { state: State; group: Group }) {
           </li>
         ))}
         {tasks.length === 0 ? (
-          <li className="py-2 text-sm text-[var(--dim)]">
-            まだ中身がありません。パックの開始直前に、リーダーとメンバーでタスクへ落とし込みます。
-          </li>
+          <li className="py-2 text-sm text-[var(--dim)]">{tr("leader.packEmpty")}</li>
         ) : null}
       </ul>
       <AddTaskForm state={props.state} projectId={g.projectId} groupId={g.id} />
@@ -586,6 +604,7 @@ function GroupCard(props: { state: State; group: Group }) {
 }
 
 function UncertainRow(props: { state: State; id: number }) {
+  const { t } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const u = props.state.uncertainWorks.find((x) => x.id === props.id);
@@ -607,22 +626,22 @@ function UncertainRow(props: { state: State; id: number }) {
       <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="text-sm text-[var(--text)]">{u.title}</span>
         <span className="num text-xs text-[var(--dim)]">
-          予算 {fmtB(u.budget)} ／ 消費 {fmtB(u.consumed)}
+          {t("common.budgetConsumed", { budget: fmtB(u.budget), consumed: fmtB(u.consumed) })}
           {u.assigneeId != null
-            ? `　担当 ${props.state.members.find((m) => m.id === u.assigneeId)?.name ?? "?"}`
+            ? t("common.assignee", {
+                name: props.state.members.find((m) => m.id === u.assigneeId)?.name ?? "?",
+              })
             : ""}
         </span>
         {overBudget && u.status === "active" ? (
-          <span className="text-xs font-bold text-[var(--danger)]">
-            予算到達：見通しを立てて通常タスクへ変換するか再評価を
-          </span>
+          <span className="text-xs font-bold text-[var(--danger)]">{t("leader.budgetReached")}</span>
         ) : null}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1 text-xs text-[var(--dim)]">
-          消費
+          {t("leader.consumed")}
           <select
-            aria-label={`「${u.title}」の消費バケット`}
+            aria-label={t("common.consumedAria", { title: u.title })}
             className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
             value={String(u.consumed)}
             onChange={(e) => upd.mutate({ consumed: Number(e.target.value) })}
@@ -641,19 +660,19 @@ function UncertainRow(props: { state: State; id: number }) {
               className="rounded-md border border-[var(--border)] px-2 py-1 text-xs text-[var(--text)]"
               onClick={() => upd.mutate({ status: "converted" })}
             >
-              通常タスクへ変換済みにする
+              {t("leader.markConverted")}
             </button>
             <button
               type="button"
               className="rounded-md border border-[var(--border)] px-2 py-1 text-xs text-[var(--text)]"
               onClick={() => upd.mutate({ status: "done" })}
             >
-              終了
+              {t("leader.finish")}
             </button>
           </>
         ) : (
           <span className="text-xs text-[var(--dim)]">
-            {u.status === "converted" ? "変換済み" : "終了"}
+            {u.status === "converted" ? t("leader.statusConverted") : t("leader.statusFinished")}
           </span>
         )}
         <button
@@ -661,7 +680,7 @@ function UncertainRow(props: { state: State; id: number }) {
           className="ml-auto text-xs text-[var(--danger)]"
           onClick={() => del.mutate()}
         >
-          削除
+          {t("common.delete")}
         </button>
       </div>
       <ErrText text={err} />
@@ -670,6 +689,7 @@ function UncertainRow(props: { state: State; id: number }) {
 }
 
 export function GroupsView(props: { state: State; projectId: number }) {
+  const { t: tr } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const [gName, setGName] = useState("");
@@ -719,29 +739,29 @@ export function GroupsView(props: { state: State; projectId: number }) {
   const [editPoolId, setEditPoolId] = useState<number | null>(null);
   return (
     <div>
-      <Section title="パック（成果物）">
+      <Section title={tr("leader.packsSection")}>
         <Card>
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">成果物名</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.deliverableName")}</span>
               <input
                 {...FIELDS.createGroup.name}
-                aria-label="成果物名"
+                aria-label={tr("leader.deliverableName")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={gName}
                 onChange={(e) => setGName(e.target.value)}
               />
             </label>
             <BucketSelect
-              label="枠（総バケット数の当たり）"
+              label={tr("leader.frameRough")}
               value={gFrame}
               onChange={setGFrame}
               options={[1, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9, 10]}
             />
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">期日（パックにだけ付く）</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.duePacksOnly")}</span>
               <input
-                aria-label="期日"
+                aria-label={tr("common.dueDate")}
                 type="date"
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={gDue}
@@ -749,14 +769,14 @@ export function GroupsView(props: { state: State; projectId: number }) {
               />
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">先行パック（任意）</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.predPack")}</span>
               <select
-                aria-label="先行パック"
+                aria-label={tr("leader.predPackAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={gPred}
                 onChange={(e) => setGPred(e.target.value)}
               >
-                <option value="">なし（いつでも開始可）</option>
+                <option value="">{tr("common.predNoneStart")}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={String(g.id)}>
                     {g.name}
@@ -772,42 +792,42 @@ export function GroupsView(props: { state: State; projectId: number }) {
             disabled={!gName.trim() || createGroup.isPending}
             onClick={() => {
               if (!gName.trim()) {
-                setErr("成果物名を入力してください");
+                setErr(tr("leader.enterDeliverable"));
                 return;
               }
               createGroup.mutate();
             }}
           >
-            パックを作成
+            {tr("leader.createPack")}
           </button>
         </Card>
         {groups.map((g) => (
           <GroupCard key={g.id} state={props.state} group={g} />
         ))}
         {groups.length === 0 ? (
-          <p className="mt-3 text-sm text-[var(--dim)]">
-            パックがまだありません。まず成果物と枠だけ作り、中身は開始直前に落とし込みます。
-          </p>
+          <p className="mt-3 text-sm text-[var(--dim)]">{tr("leader.noPacksYet")}</p>
         ) : null}
       </Section>
 
-      <Section title="プール（パック未割当のタスク）">
+      <Section title={tr("leader.poolSection")}>
         <Card>
           {poolTasks.length === 0 ? (
-            <p className="text-sm text-[var(--dim)]">プールは空です。</p>
+            <p className="text-sm text-[var(--dim)]">{tr("leader.poolEmpty")}</p>
           ) : (
             <ul className="divide-y divide-[var(--border)]">
               {poolTasks.map((t) => (
                 <li key={t.id} className="py-2">
                   <div className="flex items-baseline gap-2">
-                    <span className="num text-xs text-[var(--dim)]">優先 {t.priority}</span>
+                    <span className="num text-xs text-[var(--dim)]">
+                      {tr("common.priority", { n: t.priority })}
+                    </span>
                     <span className="text-sm text-[var(--text)]">{t.title}</span>
                     <button
                       type="button"
                       className="ml-auto shrink-0 text-xs text-[var(--accent-ink)] underline"
                       onClick={() => setEditPoolId(editPoolId === t.id ? null : t.id)}
                     >
-                      編集
+                      {tr("common.edit")}
                     </button>
                   </div>
                   <TaskMeta task={t} />
@@ -823,11 +843,9 @@ export function GroupsView(props: { state: State; projectId: number }) {
         </Card>
       </Section>
 
-      <Section title="不確実作業（予算制・LOE）">
+      <Section title={tr("leader.uncertainSection")}>
         <Card>
-          <p className="text-xs text-[var(--dim)]">
-            見積もりではなく予算で管理します（上限3バケット）。EVMの進捗には含めず、予算消費だけを追います。
-          </p>
+          <p className="text-xs text-[var(--dim)]">{tr("leader.uncertainNote")}</p>
           {uncertains.length > 0 ? (
             <ul className="divide-y divide-[var(--border)]">
               {uncertains.map((u) => (
@@ -835,29 +853,29 @@ export function GroupsView(props: { state: State; projectId: number }) {
               ))}
             </ul>
           ) : (
-            <p className="mt-1 text-sm text-[var(--dim)]">不確実作業はありません。</p>
+            <p className="mt-1 text-sm text-[var(--dim)]">{tr("leader.uncertainNone")}</p>
           )}
           <div className="mt-3 grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">件名（調査など）</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.uncertainTitle")}</span>
               <input
                 {...FIELDS.createUncertain.title}
-                aria-label="不確実作業の件名"
+                aria-label={tr("leader.uncertainTitleAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={uTitle}
                 onChange={(e) => setUTitle(e.target.value)}
               />
             </label>
-            <BucketSelect label="予算（上限3）" value={uBudget} onChange={setUBudget} options={BUDGET_OPTIONS} />
+            <BucketSelect label={tr("common.budgetMax")} value={uBudget} onChange={setUBudget} options={BUDGET_OPTIONS} />
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">所属パック（任意）</span>
+              <span className="text-xs text-[var(--dim)]">{tr("leader.packOptional")}</span>
               <select
-                aria-label="所属パック"
+                aria-label={tr("leader.packAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={uGroup}
                 onChange={(e) => setUGroup(e.target.value)}
               >
-                <option value="">なし</option>
+                <option value="">{tr("common.none")}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={String(g.id)}>
                     {g.name}
@@ -872,13 +890,13 @@ export function GroupsView(props: { state: State; projectId: number }) {
             disabled={!uTitle.trim() || createUncertain.isPending}
             onClick={() => {
               if (!uTitle.trim()) {
-                setErr("件名を入力してください");
+                setErr(tr("leader.enterUncertainTitle"));
                 return;
               }
               createUncertain.mutate();
             }}
           >
-            不確実作業を追加
+            {tr("leader.addUncertain")}
           </button>
         </Card>
       </Section>
@@ -894,19 +912,22 @@ function approvalMeta(state: State, a: Approval): string {
   const by = a.requestedById != null ? state.members.find((m) => m.id === a.requestedById)?.name : null;
   return [
     project,
-    group ? `パック「${group}」` : "プール",
+    group ? i18nT("leader.metaPack", { name: group }) : i18nT("common.pool"),
     a.kind === "task" && a.volume && a.difficulty
-      ? `量${VOLUME_LABEL[a.volume]}・難${DIFFICULTY_LABEL[a.difficulty]}`
+      ? i18nT("ui.metaVolDiff", {
+          vol: volumeLabels()[a.volume],
+          diff: difficultyLabels()[a.difficulty],
+        })
       : null,
     a.buckets != null
       ? a.kind === "task"
-        ? `事前見積もり ${fmtB(a.buckets)}`
-        : `予算 ${fmtB(a.buckets)}`
+        ? i18nT("leader.metaInitial", { v: fmtB(a.buckets) })
+        : i18nT("leader.metaBudget", { v: fmtB(a.buckets) })
       : null,
-    by ? `申請者 ${by}` : null,
+    by ? i18nT("leader.metaRequestedBy", { name: by }) : null,
   ]
     .filter((p) => p != null)
-    .join("／");
+    .join(getLang() === "ja" ? "／" : " / ");
 }
 
 function PendingApprovalCard(props: {
@@ -915,6 +936,7 @@ function PendingApprovalCard(props: {
   deciderId: string;
   onError: (msg: string) => void;
 }) {
+  const { t } = useLang();
   const refresh = useRefresh();
   const a = props.approval;
   const [comment, setComment] = useState("");
@@ -935,23 +957,25 @@ function PendingApprovalCard(props: {
   return (
     <Card>
       <p className="text-sm font-bold text-[var(--text)]">
-        {a.kind === "task" ? "タスク追加" : "不確実作業の追加"}：{a.title}
+        {a.kind === "task" ? t("leader.kindTaskAdd") : t("leader.kindUncertainAdd")}
+        {t("ui.colon")}
+        {a.title}
         <span className="ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--accent-ink)]">
-          {APPROVAL_STATUS_LABEL[a.status]}
+          {approvalStatusLabels()[a.status]}
         </span>
       </p>
       <p className="mt-0.5 text-xs text-[var(--dim)]">{approvalMeta(props.state, a)}</p>
       <ApprovalHistory state={props.state} approval={a} />
       <label className="mt-3 block">
-        <span className="text-xs text-[var(--dim)]">決裁コメント（任意・否決時は理由を推奨）</span>
+        <span className="text-xs text-[var(--dim)]">{t("leader.decisionComment")}</span>
         <textarea
           {...FIELDS.resolveApproval.comment}
-          aria-label={`「${a.title}」への決裁コメント`}
+          aria-label={t("leader.decisionCommentAria", { title: a.title })}
           className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
           rows={2}
           value={comment}
           onChange={(e) => setComment(e.target.value)}
-          placeholder="例：今の枠では収まらないため、来週のパックで再申請してください"
+          placeholder={t("leader.decisionCommentPh")}
         />
       </label>
       <div className="mt-2 flex gap-2">
@@ -961,7 +985,7 @@ function PendingApprovalCard(props: {
           disabled={resolve.isPending}
           onClick={() => resolve.mutate(true)}
         >
-          承認する
+          {t("leader.approve")}
         </button>
         <button
           type="button"
@@ -969,7 +993,7 @@ function PendingApprovalCard(props: {
           disabled={resolve.isPending}
           onClick={() => resolve.mutate(false)}
         >
-          否決する
+          {t("leader.reject")}
         </button>
       </div>
     </Card>
@@ -977,6 +1001,7 @@ function PendingApprovalCard(props: {
 }
 
 export function ApprovalsView(props: { state: State }) {
+  const { t } = useLang();
   const [err, setErr] = useState<string | null>(null);
   const leaders = props.state.members.filter((m) => m.role === "leader");
   const deciderOptions = leaders.length > 0 ? leaders : props.state.members;
@@ -990,12 +1015,12 @@ export function ApprovalsView(props: { state: State }) {
     .reverse();
   return (
     <div>
-      <Section title="承認待ちの追加申請">
+      <Section title={t("leader.pendingSection")}>
         <div className="mb-2 flex flex-wrap items-end gap-2">
           <label className="block">
-            <span className="text-xs text-[var(--dim)]">決裁者（記録用）</span>
+            <span className="text-xs text-[var(--dim)]">{t("leader.decider")}</span>
             <select
-              aria-label="決裁者"
+              aria-label={t("leader.deciderAria")}
               className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
               value={deciderId}
               onChange={(e) => setDeciderId(e.target.value)}
@@ -1007,13 +1032,11 @@ export function ApprovalsView(props: { state: State }) {
               ))}
             </select>
           </label>
-          <p className="text-xs text-[var(--dim)]">
-            申請・決裁のコメントと履歴は残り続け、消えません。否決された申請は申請者が修正して再申請できます。
-          </p>
+          <p className="text-xs text-[var(--dim)]">{t("leader.approvalsNote")}</p>
         </div>
         <ErrText text={err} />
         {pending.length === 0 ? (
-          <p className="text-sm text-[var(--dim)]">承認待ちはありません。</p>
+          <p className="text-sm text-[var(--dim)]">{t("leader.noPending")}</p>
         ) : (
           <div className="space-y-2">
             {pending.map((a) => (
@@ -1029,18 +1052,20 @@ export function ApprovalsView(props: { state: State }) {
         )}
       </Section>
       {history.length > 0 ? (
-        <Section title="処理済み（履歴）">
+        <Section title={t("leader.historySection")}>
           <div className="space-y-2">
             {history.map((a) => (
               <Card key={a.id}>
                 <p className="text-sm font-bold text-[var(--text)]">
-                  {a.kind === "task" ? "タスク追加" : "不確実作業の追加"}：{a.title}
+                  {a.kind === "task" ? t("leader.kindTaskAdd") : t("leader.kindUncertainAdd")}
+                  {t("ui.colon")}
+                  {a.title}
                   <span
                     className={`ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold ${
                       a.status === "approved" ? "text-[var(--ok)]" : "text-[var(--danger)]"
                     }`}
                   >
-                    {APPROVAL_STATUS_LABEL[a.status]}
+                    {approvalStatusLabels()[a.status]}
                   </span>
                 </p>
                 <p className="mt-0.5 text-xs text-[var(--dim)]">{approvalMeta(props.state, a)}</p>
@@ -1058,23 +1083,22 @@ export function ApprovalsView(props: { state: State }) {
 /* ---------------- Lightning lines ---------------- */
 
 export function LightningView(props: { state: State; projectId: number }) {
+  const { t } = useLang();
   const [refDate, setRefDate] = useState(todayStr());
   const groups = orderPacksByChain(
     props.state.groups.filter((g) => g.projectId === props.projectId),
   );
   if (groups.length === 0) {
-    return <p className="mt-6 text-sm text-[var(--dim)]">パックがまだありません。</p>;
+    return <p className="mt-6 text-sm text-[var(--dim)]">{t("common.noPacks")}</p>;
   }
   return (
     <div>
-      <p className="mt-4 text-sm text-[var(--dim)]">
-        パック単位の稲妻線です（ガント形式：縦軸＝タスク、横軸＝日付）。基準日時点の実績で進捗を取り、基準線より左に膨らむ行は遅延、右に出る行は先行です。プロジェクト全体の稲妻線は「プロジェクト」画面（メンバーは「プロジェクト状況」）にあります。
-      </p>
+      <p className="mt-4 text-sm text-[var(--dim)]">{t("leader.lightningIntro")}</p>
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <label className="block">
-          <span className="text-xs text-[var(--dim)]">基準日（指定日）</span>
+          <span className="text-xs text-[var(--dim)]">{t("common.refDate")}</span>
           <input
-            aria-label="基準日"
+            aria-label={t("common.refDateAria")}
             type="date"
             className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
             value={refDate}
@@ -1088,7 +1112,7 @@ export function LightningView(props: { state: State; projectId: number }) {
           className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)]"
           onClick={() => setRefDate(todayStr())}
         >
-          今日に戻す
+          {t("common.backToToday")}
         </button>
       </div>
       {groups.map((g) => {
@@ -1104,14 +1128,14 @@ export function LightningView(props: { state: State; projectId: number }) {
             title={g.name}
             right={
               <span className="num text-xs text-[var(--dim)]">
-                枠 {fmtB(g.frame)}／合計 {fmtB(sum)}
-                {g.dueDate ? `／期日 ${g.dueDate}` : ""}
-                {predName ? `／先行 ${predName}` : ""}
+                {t("leader.frameTotalLine", { frame: fmtB(g.frame), sum: fmtB(sum) })}
+                {g.dueDate ? t("leader.dueFrag", { date: g.dueDate }) : ""}
+                {predName ? t("leader.predFrag", { name: predName }) : ""}
                 {readiness.done
-                  ? "／完了"
+                  ? t("leader.doneFrag")
                   : readiness.ready
                     ? ""
-                    : `／先行待ち（${readiness.waitingOn}）`}
+                    : t("leader.waitingFrag", { name: readiness.waitingOn ?? "" })}
               </span>
             }
           >
@@ -1122,7 +1146,7 @@ export function LightningView(props: { state: State; projectId: number }) {
                 onRefDateChange={setRefDate}
                 hideDateControl
                 calendarDays={props.state.calendarDays}
-                emptyText="このパックにはまだタスクがありません。タスクが落ちてくると行が並びます。"
+                emptyText={t("leader.packNoTasks")}
               />
             </Card>
           </Section>
@@ -1135,6 +1159,7 @@ export function LightningView(props: { state: State; projectId: number }) {
 /* ---------------- Project (EVM) ---------------- */
 
 export function ProjectView(props: { state: State; projectId: number }) {
+  const { t } = useLang();
   const [refDate, setRefDate] = useState(todayStr());
   const groups = orderPacksByChain(
     props.state.groups.filter((g) => g.projectId === props.projectId),
@@ -1143,32 +1168,29 @@ export function ProjectView(props: { state: State; projectId: number }) {
   const hasChain = groups.some((g) => g.predecessorId != null);
   return (
     <div>
-      <Section title="EVM（バケット単位）">
+      <Section title={t("leader.evmSection")}>
         <EvmPanel state={props.state} projectId={props.projectId} />
       </Section>
-      <Section title="稲妻線（プロジェクト全体）">
+      <Section title={t("leader.lightningProject")}>
         <Card>
           <GanttProgressChart
             rows={packGanttRows(props.state, props.projectId, refDate)}
             refDate={refDate}
             onRefDateChange={setRefDate}
             calendarDays={props.state.calendarDays}
-            emptyText="パックがまだありません。"
+            emptyText={t("common.noPacks")}
           />
-          <p className="mt-2 text-xs text-[var(--dim)]">
-            行＝パック、帯＝計画期間（配置日〜期日。先行パックがある場合はその完了予定の翌勤務日から）。帯の中の色＝基準日時点のEV進捗（完了タスクの事前見積もり合計 ÷
-            枠）。進捗点を結んだ折れ線が稲妻線で、基準線より左に膨らむパックは遅延、右に出るパックは先行です。パックの中身が落ちてきても計画の基準は枠のままです。
-          </p>
+          <p className="mt-2 text-xs text-[var(--dim)]">{t("leader.projectLightningNote")}</p>
         </Card>
       </Section>
-      <Section title="パックの進捗">
+      <Section title={t("leader.packProgress")}>
         {groups.length === 0 ? (
-          <p className="text-sm text-[var(--dim)]">パックがまだありません。</p>
+          <p className="text-sm text-[var(--dim)]">{t("common.noPacks")}</p>
         ) : (
           <>
             {hasChain ? (
               <p className="mb-2 text-sm text-[var(--dim)]">
-                パックの鎖：
+                {t("leader.packChain")}
                 {groups.map((g, i) => (
                   <span key={g.id}>
                     {i > 0 ? " → " : ""}
@@ -1197,28 +1219,30 @@ export function ProjectView(props: { state: State; projectId: number }) {
                     <div className="flex flex-wrap items-baseline gap-x-3">
                       <span className="font-bold text-[var(--text)]">{g.name}</span>
                       <span className="num text-sm text-[var(--dim)]">
-                        EV {fmtB(ev)} ／ 枠 {fmtB(g.frame)}（{pct}%）
+                        {t("leader.evFramePct", { ev: fmtB(ev), frame: fmtB(g.frame), pct })}
                       </span>
                       {g.dueDate ? (
                         <span className={`text-sm ${overdue ? "font-bold text-[var(--danger)]" : "text-[var(--dim)]"}`}>
-                          期日 {g.dueDate}
-                          {overdue ? "・超過" : ""}
+                          {t("leader.dueLine", { date: g.dueDate })}
+                          {overdue ? t("leader.overdueFrag") : ""}
                         </span>
                       ) : null}
                       {predName ? (
-                        <span className="text-sm text-[var(--dim)]">先行：{predName}</span>
+                        <span className="text-sm text-[var(--dim)]">
+                          {t("leader.predLine", { name: predName })}
+                        </span>
                       ) : null}
                       {readiness.done ? (
-                        <span className="text-sm font-bold text-[var(--ok)]">完了</span>
+                        <span className="text-sm font-bold text-[var(--ok)]">{t("leader.badgeDone")}</span>
                       ) : !readiness.ready ? (
                         <span className="text-sm font-bold text-[var(--danger)]">
-                          先行待ち（{readiness.waitingOn}）
+                          {t("leader.badgeWaiting", { name: readiness.waitingOn ?? "" })}
                         </span>
                       ) : predName ? (
-                        <span className="text-sm text-[var(--ok)]">開始可能</span>
+                        <span className="text-sm text-[var(--ok)]">{t("leader.badgeCanStart")}</span>
                       ) : null}
                       {sum > g.frame ? (
-                        <span className="text-sm font-bold text-[var(--danger)]">枠超過</span>
+                        <span className="text-sm font-bold text-[var(--danger)]">{t("leader.overFrame")}</span>
                       ) : null}
                     </div>
                     <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-alt)]">
@@ -1241,6 +1265,7 @@ export function ProjectView(props: { state: State; projectId: number }) {
 /* ---------------- Members ---------------- */
 
 export function MembersView(props: { state: State }) {
+  const { t } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -1263,29 +1288,29 @@ export function MembersView(props: { state: State }) {
     props.state.members.find((m) => m.id === selectedId) ?? props.state.members[0] ?? null;
   return (
     <div>
-      <Section title="メンバー登録">
+      <Section title={t("leader.membersSection")}>
         <Card>
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">名前</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.nameLabel")}</span>
               <input
                 {...FIELDS.createMember.name}
-                aria-label="メンバー名"
+                aria-label={t("app.memberName")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">役割</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.roleLabel")}</span>
               <select
-                aria-label="役割"
+                aria-label={t("common.roleLabel")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={role}
                 onChange={(e) => setRole(e.target.value as "leader" | "member")}
               >
-                <option value="member">メンバー</option>
-                <option value="leader">リーダー</option>
+                <option value="member">{t("common.member")}</option>
+                <option value="leader">{t("common.leader")}</option>
               </select>
             </label>
           </div>
@@ -1296,13 +1321,13 @@ export function MembersView(props: { state: State }) {
             disabled={!name.trim() || add.isPending}
             onClick={() => {
               if (!name.trim()) {
-                setErr("名前を入力してください");
+                setErr(t("leader.enterName"));
                 return;
               }
               add.mutate();
             }}
           >
-            追加
+            {t("common.add")}
           </button>
           <ul className="mt-3 divide-y divide-[var(--border)]">
             {props.state.members.map((m) => (
@@ -1315,14 +1340,14 @@ export function MembersView(props: { state: State }) {
                   {m.name}
                 </button>
                 <span className="text-xs text-[var(--dim)]">
-                  {m.role === "leader" ? "リーダー" : "メンバー"}
+                  {m.role === "leader" ? t("common.leader") : t("common.member")}
                 </span>
                 <button
                   type="button"
                   className="ml-auto text-xs text-[var(--danger)]"
                   onClick={() => del.mutate(m.id)}
                 >
-                  削除
+                  {t("common.delete")}
                 </button>
               </li>
             ))}
@@ -1332,54 +1357,64 @@ export function MembersView(props: { state: State }) {
 
       {selected ? (
         <>
-          <Section title={`${selected.name} の見積もり精度（推移）`}>
+          <Section title={t("leader.accuracyTitle", { name: selected.name })}>
             <Card>
               <AccuracyChart state={props.state} memberId={selected.id} />
-              <p className="mt-2 text-xs text-[var(--dim)]">
-                精度は担当した作業の内訳とセットで見ます。難しい・量の多い作業を引き受けた人の数字は荒れやすく、それ自体は悪いことではありません。
-              </p>
+              <p className="mt-2 text-xs text-[var(--dim)]">{t("leader.accuracyNote")}</p>
             </Card>
           </Section>
-          <Section title="担当作業の内訳">
+          <Section title={t("leader.breakdownTitle")}>
             <Card>
-              <p className="text-xs font-bold text-[var(--dim)]">難易度別</p>
+              <p className="text-xs font-bold text-[var(--dim)]">{t("leader.byDifficulty")}</p>
               <ul className="mt-1 space-y-1">
                 {memberBreakdown(props.state.tasks, selected.id, "difficulty").map((r) => (
                   <li key={r.key} className="num text-sm text-[var(--text)]">
-                    難易度{r.label}：{r.count}件／{fmtB(r.buckets)}バケット
-                    {r.avgRatio != null ? `／実績÷再見積もり平均 ${r.avgRatio.toFixed(2)}` : ""}
+                    {t("leader.breakdownDiffRow", {
+                      label: r.label,
+                      count: r.count,
+                      buckets: fmtB(r.buckets),
+                    })}
+                    {r.avgRatio != null
+                      ? t("leader.breakdownAvg", { avg: r.avgRatio.toFixed(2) })
+                      : ""}
                   </li>
                 ))}
               </ul>
-              <p className="mt-3 text-xs font-bold text-[var(--dim)]">ボリューム別</p>
+              <p className="mt-3 text-xs font-bold text-[var(--dim)]">{t("leader.byVolume")}</p>
               <ul className="mt-1 space-y-1">
                 {memberBreakdown(props.state.tasks, selected.id, "volume").map((r) => (
                   <li key={r.key} className="num text-sm text-[var(--text)]">
-                    ボリューム{r.label}：{r.count}件／{fmtB(r.buckets)}バケット
-                    {r.avgRatio != null ? `／実績÷再見積もり平均 ${r.avgRatio.toFixed(2)}` : ""}
+                    {t("leader.breakdownVolRow", {
+                      label: r.label,
+                      count: r.count,
+                      buckets: fmtB(r.buckets),
+                    })}
+                    {r.avgRatio != null
+                      ? t("leader.breakdownAvg", { avg: r.avgRatio.toFixed(2) })
+                      : ""}
                   </li>
                 ))}
               </ul>
             </Card>
           </Section>
-          <Section title="担当タスク履歴">
+          <Section title={t("leader.taskHistory")}>
             <Card>
-              {props.state.tasks.filter((t) => t.assigneeId === selected.id).length === 0 ? (
-                <p className="text-sm text-[var(--dim)]">担当タスクはまだありません。</p>
+              {props.state.tasks.filter((task) => task.assigneeId === selected.id).length === 0 ? (
+                <p className="text-sm text-[var(--dim)]">{t("leader.noAssignedTasks")}</p>
               ) : (
                 <ul className="divide-y divide-[var(--border)]">
                   {props.state.tasks
-                    .filter((t) => t.assigneeId === selected.id)
+                    .filter((task) => task.assigneeId === selected.id)
                     .slice()
                     .reverse()
-                    .map((t) => (
-                      <li key={t.id} className="py-2">
-                        <span className="text-sm text-[var(--text)]">{t.title}</span>
+                    .map((task) => (
+                      <li key={task.id} className="py-2">
+                        <span className="text-sm text-[var(--text)]">{task.title}</span>
                         <br />
-                        <TaskMeta task={t} />
+                        <TaskMeta task={task} />
                         <span className="text-xs text-[var(--dim)]">
-                          {t.plannedDate ? `　${t.plannedDate}` : ""}
-                          {t.status ? `　${STATUS_LABEL[t.status]}` : ""}
+                          {task.plannedDate ? `${t("ui.metaSep")}${task.plannedDate}` : ""}
+                          {task.status ? `${t("ui.metaSep")}${statusLabels()[task.status]}` : ""}
                         </span>
                       </li>
                     ))}
@@ -1398,6 +1433,7 @@ export function MembersView(props: { state: State }) {
 type CalKind = "holiday" | "dayoff" | "working";
 
 export function CalendarView(props: { state: State }) {
+  const { lang, t } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const today = todayStr();
@@ -1437,33 +1473,31 @@ export function CalendarView(props: { state: State }) {
   const sortedOverrides = days.slice().sort((a, b) => a.date.localeCompare(b.date));
   return (
     <div>
-      <Section title="勤務日カレンダー">
+      <Section title={t("cal.section")}>
         <Card>
-          <p className="text-xs text-[var(--dim)]">
-            既定では土日が非勤務日です。用途は2つだけ：稲妻線などでの非勤務日の色分けと、パックの開始日などの自動計算で非勤務日を翌勤務日へ送ること。非勤務日でもバケットやタスクは置けますし、その日の容量が自動で0になることもありません。
-          </p>
+          <p className="text-xs text-[var(--dim)]">{t("cal.note")}</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              aria-label="前月"
+              aria-label={t("cal.prevMonth")}
               className="rounded-md border border-[var(--border)] px-2 py-1 text-sm text-[var(--text)]"
               onClick={() => shiftMonth(-1)}
             >
               ←
             </button>
             <span className="num text-sm font-bold text-[var(--text)]">
-              {y}年{m}月
+              {t("cal.monthLabel", { y, m, month: MONTH_NAMES_EN[m - 1] ?? "" })}
             </span>
             <button
               type="button"
-              aria-label="翌月"
+              aria-label={t("cal.nextMonth")}
               className="rounded-md border border-[var(--border)] px-2 py-1 text-sm text-[var(--text)]"
               onClick={() => shiftMonth(1)}
             >
               →
             </button>
-            <div className="ml-auto flex items-center gap-1" role="group" aria-label="タップで設定する種別">
-              <span className="text-xs text-[var(--dim)]">タップで設定：</span>
+            <div className="ml-auto flex items-center gap-1" role="group" aria-label={t("cal.tapKindGroup")}>
+              <span className="text-xs text-[var(--dim)]">{t("cal.tapSets")}</span>
               {(["dayoff", "holiday"] as const).map((k) => (
                 <button
                   key={k}
@@ -1475,13 +1509,13 @@ export function CalendarView(props: { state: State }) {
                   }`}
                   onClick={() => setTapKind(k)}
                 >
-                  {DAY_KIND_LABEL[k]}
+                  {dayKindLabels()[k]}
                 </button>
               ))}
             </div>
           </div>
           <div className="mt-2 grid grid-cols-7 gap-1 text-center">
-            {["日", "月", "火", "水", "木", "金", "土"].map((w, i) => (
+            {WEEKDAY_NAMES[lang].map((w, i) => (
               <span
                 key={w}
                 className={`text-xs font-bold ${i === 0 ? "text-[var(--danger)]" : i === 6 ? "text-[var(--accent-ink)]" : "text-[var(--dim)]"}`}
@@ -1498,19 +1532,22 @@ export function CalendarView(props: { state: State }) {
                   const nonWorking = !isWorkingDay(days, date);
                   const label =
                     kind === "holiday"
-                      ? "祝"
+                      ? t("cal.markHoliday")
                       : kind === "dayoff"
-                        ? "休"
+                        ? t("cal.markDayoff")
                         : kind === "working"
-                          ? "勤務"
+                          ? t("cal.markWorking")
                           : kind === "weekend"
-                            ? "週末"
+                            ? t("cal.markWeekend")
                             : "";
                   return (
                     <button
                       key={date}
                       type="button"
-                      aria-label={`${date}（${label || "勤務日"}）`}
+                      aria-label={t("cal.dayAria", {
+                        date,
+                        label: label || dayKindLabels().working,
+                      })}
                       className={`rounded-md px-1 py-1.5 ${
                         nonWorking
                           ? "bg-[var(--surface-alt)]"
@@ -1538,15 +1575,13 @@ export function CalendarView(props: { state: State }) {
               ),
             )}
           </div>
-          <p className="mt-2 text-xs text-[var(--dim)]">
-            日をタップ：勤務日→選択中の種別で非勤務日に、非勤務日→勤務日に、設定済みの日→既定に戻します。
-          </p>
+          <p className="mt-2 text-xs text-[var(--dim)]">{t("cal.tapHint")}</p>
           <ErrText text={err} />
           <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-[var(--border)] pt-3">
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">日付を指定して追加</span>
+              <span className="text-xs text-[var(--dim)]">{t("cal.addByDate")}</span>
               <input
-                aria-label="追加する日付"
+                aria-label={t("cal.addDateAria")}
                 type="date"
                 className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={addDate}
@@ -1554,16 +1589,16 @@ export function CalendarView(props: { state: State }) {
               />
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">種別</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.kindLabel")}</span>
               <select
-                aria-label="追加する種別"
+                aria-label={t("cal.addKindAria")}
                 className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={addKind}
                 onChange={(e) => setAddKind(e.target.value as CalKind)}
               >
-                <option value="dayoff">休日（非勤務日）</option>
-                <option value="holiday">祝日（非勤務日）</option>
-                <option value="working">勤務日（上書き）</option>
+                <option value="dayoff">{t("cal.kindDayoff")}</option>
+                <option value="holiday">{t("cal.kindHoliday")}</option>
+                <option value="working">{t("cal.kindWorking")}</option>
               </select>
             </label>
             <button
@@ -1574,36 +1609,36 @@ export function CalendarView(props: { state: State }) {
                 if (addDate) setDay.mutate({ date: addDate, kind: addKind });
               }}
             >
-              追加
+              {t("common.add")}
             </button>
           </div>
         </Card>
       </Section>
       {sortedOverrides.length > 0 ? (
-        <Section title="設定済みの日">
+        <Section title={t("cal.configured")}>
           <Card>
             <ul className="divide-y divide-[var(--border)]">
               {sortedOverrides.map((d) => (
                 <li key={d.id} className="flex flex-wrap items-center gap-2 py-2">
                   <span className="num text-sm text-[var(--text)]">{d.date}</span>
                   <select
-                    aria-label={`${d.date} の種別`}
+                    aria-label={t("cal.kindOfAria", { date: d.date })}
                     className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
                     value={d.kind}
                     onChange={(e) =>
                       setDay.mutate({ date: d.date, kind: e.target.value as CalKind })
                     }
                   >
-                    <option value="dayoff">休日（非勤務日）</option>
-                    <option value="holiday">祝日（非勤務日）</option>
-                    <option value="working">勤務日（上書き）</option>
+                    <option value="dayoff">{t("cal.kindDayoff")}</option>
+                    <option value="holiday">{t("cal.kindHoliday")}</option>
+                    <option value="working">{t("cal.kindWorking")}</option>
                   </select>
                   <button
                     type="button"
                     className="ml-auto text-xs text-[var(--danger)]"
                     onClick={() => setDay.mutate({ date: d.date, kind: null })}
                   >
-                    既定に戻す
+                    {t("cal.resetDefault")}
                   </button>
                 </li>
               ))}

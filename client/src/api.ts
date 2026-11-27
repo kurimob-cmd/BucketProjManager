@@ -11,6 +11,7 @@
 
 import type { z } from "zod";
 import type { Actions } from "../../server/src/actions";
+import { readStoredLang } from "./i18n";
 
 type ActionsMap = typeof Actions;
 
@@ -32,7 +33,9 @@ async function callAction(action: string, args: unknown): Promise<unknown> {
   const res = await fetch("./actions", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action, args }),
+    // `lang` rides along outside `args` so the server can localize its
+    // error messages without polluting the action schemas.
+    body: JSON.stringify({ action, args, lang: readStoredLang() }),
   });
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {

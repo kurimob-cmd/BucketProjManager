@@ -4,9 +4,10 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { useLang } from "./i18n";
 import {
-APPROVAL_STATUS_LABEL,
-DAY_KIND_LABEL,
+approvalStatusLabels,
+dayKindLabels,
 capacityFor,
 dayKind,
 fmtB,
@@ -42,13 +43,14 @@ function useRefresh() {
 }
 
 function MyTaskRow(props: { state: State; task: Task; date: string }) {
+  const { t: tr } = useLang();
   const refresh = useRefresh();
   const t = props.task;
   const [err, setErr] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
   const [actual, setActual] = useState("0.5");
   const [closeActual, setCloseActual] = useState("0.5");
-  const [followTitle, setFollowTitle] = useState(`${t.title}（残り）`);
+  const [followTitle, setFollowTitle] = useState(`${t.title}${tr("member.followSuffix")}`);
   const [followPre, setFollowPre] = useState(
     t.preEstimate != null ? String(t.preEstimate) : "0.5",
   );
@@ -88,7 +90,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
       <p className="text-sm font-bold text-[var(--text)]">{t.title}</p>
       <p className="text-xs text-[var(--dim)]">
         {project?.name ?? ""}
-        {group ? `／${group.name}` : "／プール"}
+        {group ? tr("member.groupFrag", { name: group.name }) : tr("member.poolFrag")}
       </p>
       <TaskMeta task={t} />
       {t.status === "assigned" ? (
@@ -96,7 +98,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
           <div className="flex flex-wrap items-end gap-2">
             <div className="w-28">
               <BucketSelect
-                label="再見積もり"
+                label={tr("member.reEstimate")}
                 value={t.reEstimate != null ? String(t.reEstimate) : "0.5"}
                 onChange={(v) => reEst.mutate(Number(v))}
                 options={REESTIMATE_OPTIONS}
@@ -104,7 +106,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
             </div>
             <div className="w-28">
               <BucketSelect
-                label="実績"
+                label={tr("member.actual")}
                 value={actual}
                 onChange={setActual}
                 options={ACTUAL_OPTIONS}
@@ -116,31 +118,29 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
               disabled={complete.isPending}
               onClick={() => complete.mutate()}
             >
-              完了にする
+              {tr("member.markDone")}
             </button>
             <button
               type="button"
               className="rounded-md border border-[var(--border)] px-3 py-2 text-sm text-[var(--text)]"
               onClick={() => setClosing((v) => !v)}
             >
-              未完了で閉じる
+              {tr("member.closeIncomplete")}
             </button>
             <button
               type="button"
               className="px-2 py-2 text-sm text-[var(--dim)] underline"
               onClick={() => unassign.mutate()}
             >
-              プールに戻す
+              {tr("member.returnToPool")}
             </button>
           </div>
           {closing ? (
             <div className="rounded-md bg-[var(--surface-alt)] p-2">
-              <p className="text-xs text-[var(--dim)]">
-                今日の分は実績を記録して閉じます。残りは関連タスクとして新規に切れます（元のタスクとリンクされます）。
-              </p>
+              <p className="text-xs text-[var(--dim)]">{tr("member.closeNote")}</p>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <BucketSelect
-                  label="今日の実績"
+                  label={tr("member.todayActual")}
                   value={closeActual}
                   onChange={setCloseActual}
                   options={ACTUAL_OPTIONS}
@@ -152,22 +152,22 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
                     checked={withFollow}
                     onChange={(e) => setWithFollow(e.target.checked)}
                   />
-                  残りを関連タスクにする
+                  {tr("member.makeFollow")}
                 </label>
                 {withFollow ? (
                   <>
                     <label className="block">
-                      <span className="text-xs text-[var(--dim)]">関連タスク名</span>
+                      <span className="text-xs text-[var(--dim)]">{tr("member.followName")}</span>
                       <input
                         {...FIELDS.closeTaskWithFollowUp.followUpTitle}
-                        aria-label="関連タスク名"
+                        aria-label={tr("member.followName")}
                         className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                         value={followTitle}
                         onChange={(e) => setFollowTitle(e.target.value)}
                       />
                     </label>
                     <BucketSelect
-                      label="関連タスクの事前見積もり"
+                      label={tr("member.followInitial")}
                       value={followPre}
                       onChange={setFollowPre}
                       options={ESTIMATE_OPTIONS}
@@ -181,7 +181,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
                 disabled={close.isPending || (withFollow && !followTitle.trim())}
                 onClick={() => close.mutate()}
               >
-                この内容で閉じる
+                {tr("member.closeWith")}
               </button>
             </div>
           ) : null}
@@ -193,6 +193,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
 }
 
 function PoolRow(props: { state: State; task: Task; memberId: number; date: string }) {
+  const { t: tr } = useLang();
   const refresh = useRefresh();
   const t = props.task;
   const [err, setErr] = useState<string | null>(null);
@@ -213,11 +214,13 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
   return (
     <li className="py-2">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="num text-xs text-[var(--dim)]">優先 {t.priority}</span>
+        <span className="num text-xs text-[var(--dim)]">
+          {tr("common.priority", { n: t.priority })}
+        </span>
         <span className="text-sm text-[var(--text)]">{t.title}</span>
         <span className="text-xs text-[var(--dim)]">
           {project?.name ?? ""}
-          {group ? `／${group.name}` : ""}
+          {group ? tr("member.groupFrag", { name: group.name }) : ""}
         </span>
       </div>
       <TaskMeta task={t} />
@@ -225,7 +228,7 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
       <div className="mt-1 flex flex-wrap items-end gap-2">
         <div className="w-28">
           <BucketSelect
-            label="再見積もり"
+            label={tr("member.reEstimate")}
             value={re}
             onChange={setRe}
             options={REESTIMATE_OPTIONS}
@@ -237,7 +240,7 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
           disabled={pull.isPending}
           onClick={() => pull.mutate()}
         >
-          この日に入れる
+          {tr("member.putInDay")}
         </button>
       </div>
       <ErrText text={err} />
@@ -251,6 +254,7 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
  * round — the rejection and its comment stay in the history.
  */
 function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
+  const { t } = useLang();
   const refresh = useRefresh();
   const a = props.approval;
   const [err, setErr] = useState<string | null>(null);
@@ -285,7 +289,7 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
         className="mt-2 text-sm font-bold text-[var(--accent-ink)]"
         onClick={() => setOpen(true)}
       >
-        内容を修正して再申請する
+        {t("member.resubmitOpen")}
       </button>
     );
   }
@@ -293,10 +297,10 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
     <div className="mt-2 rounded-md bg-[var(--surface-alt)] p-2">
       <div className="grid grid-cols-2 gap-2">
         <label className="block col-span-2">
-          <span className="text-xs text-[var(--dim)]">タイトル</span>
+          <span className="text-xs text-[var(--dim)]">{t("common.titleLabel")}</span>
           <input
             {...FIELDS.resubmitApproval.title}
-            aria-label="再申請タイトル"
+            aria-label={t("member.resubmitTitleAria")}
             className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -311,21 +315,21 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
           />
         ) : null}
         <BucketSelect
-          label={a.kind === "task" ? "事前見積もりの希望" : "予算（上限3）"}
+          label={a.kind === "task" ? t("member.requestedInitial") : t("common.budgetMax")}
           value={buckets}
           onChange={setBuckets}
           options={a.kind === "task" ? ESTIMATE_OPTIONS : BUDGET_OPTIONS}
         />
         <label className="block col-span-2">
-          <span className="text-xs text-[var(--dim)]">再申請コメント（任意）</span>
+          <span className="text-xs text-[var(--dim)]">{t("member.resubmitComment")}</span>
           <textarea
             {...FIELDS.resubmitApproval.comment}
-            aria-label="再申請コメント"
+            aria-label={t("member.resubmitCommentAria")}
             className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
             rows={2}
             value={comment}
             onChange={(e) => setComment(e.target.value)}
-            placeholder="否決コメントへの対応など"
+            placeholder={t("member.resubmitCommentPh")}
           />
         </label>
       </div>
@@ -337,20 +341,20 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
           disabled={!title.trim() || resubmit.isPending}
           onClick={() => {
             if (!title.trim()) {
-              setErr("タイトルを入力してください");
+              setErr(t("common.enterTitle"));
               return;
             }
             resubmit.mutate();
           }}
         >
-          再申請する
+          {t("member.resubmit")}
         </button>
         <button
           type="button"
           className="rounded-md border border-[var(--border)] px-3 py-2 text-sm text-[var(--text)]"
           onClick={() => setOpen(false)}
         >
-          キャンセル
+          {t("common.cancel")}
         </button>
       </div>
     </div>
@@ -358,6 +362,7 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
 }
 
 export function MyBucketView(props: { state: State; me: Member }) {
+  const { t } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const [date, setDate] = useState(todayStr());
@@ -421,7 +426,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
       refresh();
       setReqTitle("");
       setReqComment("");
-      setReqMsg("申請を送りました。リーダーの承認後にプールへ追加されます。");
+      setReqMsg(t("member.requestSent"));
     },
     onError: (e) => setErr(e.message),
   });
@@ -433,19 +438,19 @@ export function MyBucketView(props: { state: State; me: Member }) {
   return (
     <div>
       <Section
-        title={`${props.me.name} のバケット`}
+        title={t("member.bucketTitle", { name: props.me.name })}
         right={
           <div className="flex items-center gap-1">
             <button
               type="button"
-              aria-label="前日"
+              aria-label={t("member.prevDay")}
               className="rounded-md border border-[var(--border)] px-2 py-1 text-sm text-[var(--text)]"
               onClick={() => setDate(shiftDate(date, -1))}
             >
               ←
             </button>
             <input
-              aria-label="対象日"
+              aria-label={t("member.targetDate")}
               type="date"
               className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
               value={date}
@@ -455,7 +460,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
             />
             <button
               type="button"
-              aria-label="翌日"
+              aria-label={t("member.nextDay")}
               className="rounded-md border border-[var(--border)] px-2 py-1 text-sm text-[var(--text)]"
               onClick={() => setDate(shiftDate(date, 1))}
             >
@@ -467,8 +472,8 @@ export function MyBucketView(props: { state: State; me: Member }) {
         <Card>
           <div className="flex flex-wrap items-end gap-3">
             <div>
-              <p className="text-xs text-[var(--dim)]">この日の容量（例外日は変更可）</p>
-              <div className="mt-1 flex gap-1" role="group" aria-label="容量">
+              <p className="text-xs text-[var(--dim)]">{t("member.capacityLabel")}</p>
+              <div className="mt-1 flex gap-1" role="group" aria-label={t("member.capacityAria")}>
                 {[1, 0.5, 0].map((c) => (
                   <button
                     key={c}
@@ -486,9 +491,9 @@ export function MyBucketView(props: { state: State; me: Member }) {
               </div>
             </div>
             <p className="num text-sm text-[var(--text)]">
-              詰めた量 {fmtB(used)} ／ 容量 {fmtB(capacity)}
+              {t("member.filledLine", { used: fmtB(used), capacity: fmtB(capacity) })}
               {capacity > 0 && used > capacity ? (
-                <span className="font-bold text-[var(--danger)]">（容量超過）</span>
+                <span className="font-bold text-[var(--danger)]">{t("member.overCapacity")}</span>
               ) : null}
             </p>
           </div>
@@ -501,22 +506,22 @@ export function MyBucketView(props: { state: State; me: Member }) {
           {!isWorkingDay(props.state.calendarDays, date) ? (
             <p className="mt-2 text-xs text-[var(--dim)]">
               <span className="rounded-full bg-[var(--surface-alt)] px-2 py-0.5 font-bold text-[var(--danger)]">
-                非勤務日（
-                {dayKind(props.state.calendarDays, date) === "holiday"
-                  ? DAY_KIND_LABEL.holiday
-                  : dayKind(props.state.calendarDays, date) === "dayoff"
-                    ? DAY_KIND_LABEL.dayoff
-                    : DAY_KIND_LABEL.weekend}
-                ）
+                {t("member.nonWorkingBadge", {
+                  kind:
+                    dayKind(props.state.calendarDays, date) === "holiday"
+                      ? dayKindLabels().holiday
+                      : dayKind(props.state.calendarDays, date) === "dayoff"
+                        ? dayKindLabels().dayoff
+                        : dayKindLabels().weekend,
+                })}
               </span>
-              　非勤務日でもバケットは通常どおり使えます（容量も自動では変わりません）。
+              {t("ui.metaSep")}
+              {t("member.nonWorkingNote")}
             </p>
           ) : null}
           <ErrText text={err} />
           {myTasks.length === 0 ? (
-            <p className="mt-3 text-sm text-[var(--dim)]">
-              この日のバケットは空です。下のプールからタスクを引いてください。
-            </p>
+            <p className="mt-3 text-sm text-[var(--dim)]">{t("member.bucketEmpty")}</p>
           ) : (
             <ul className="mt-1 divide-y divide-[var(--border)]">
               {myTasks.map((t) => (
@@ -528,19 +533,22 @@ export function MyBucketView(props: { state: State; me: Member }) {
       </Section>
 
       {myUncertain.length > 0 ? (
-        <Section title="担当中の不確実作業（予算制）">
+        <Section title={t("member.myUncertain")}>
           <Card>
             <ul className="divide-y divide-[var(--border)]">
               {myUncertain.map((u) => (
                 <li key={u.id} className="flex flex-wrap items-center gap-2 py-2">
                   <span className="text-sm text-[var(--text)]">{u.title}</span>
                   <span className="num text-xs text-[var(--dim)]">
-                    予算 {fmtB(u.budget)} ／ 消費 {fmtB(u.consumed)}
+                    {t("common.budgetConsumed", {
+                      budget: fmtB(u.budget),
+                      consumed: fmtB(u.consumed),
+                    })}
                   </span>
                   <label className="ml-auto flex items-center gap-1 text-xs text-[var(--dim)]">
-                    消費を記録
+                    {t("member.recordConsumption")}
                     <select
-                      aria-label={`「${u.title}」の消費バケット`}
+                      aria-label={t("common.consumedAria", { title: u.title })}
                       className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
                       value={String(u.consumed)}
                       onChange={(e) =>
@@ -561,17 +569,13 @@ export function MyBucketView(props: { state: State; me: Member }) {
         </Section>
       ) : null}
 
-      <Section title="プールから引く">
+      <Section title={t("member.pullSection")}>
         <Card>
           {pool.length > 0 ? (
-            <p className="mb-1 text-xs text-[var(--dim)]">
-              「先行待ち」と付いたタスクは、先行タスクが完了してから着手する順番です。
-            </p>
+            <p className="mb-1 text-xs text-[var(--dim)]">{t("member.poolNote")}</p>
           ) : null}
           {pool.length === 0 ? (
-            <p className="text-sm text-[var(--dim)]">
-              プールにタスクがありません。リーダーが用意するのを待つか、下の申請から追加を依頼できます。
-            </p>
+            <p className="text-sm text-[var(--dim)]">{t("member.poolEmptyLong")}</p>
           ) : (
             <ul className="divide-y divide-[var(--border)]">
               {pool.map((t) => (
@@ -582,25 +586,25 @@ export function MyBucketView(props: { state: State; me: Member }) {
         </Card>
       </Section>
 
-      <Section title="タスク追加を申請（リーダー承認制）">
+      <Section title={t("member.requestSection")}>
         <Card>
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">種別</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.kindLabel")}</span>
               <select
-                aria-label="種別"
+                aria-label={t("common.kindLabel")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={reqKind}
                 onChange={(e) => setReqKind(e.target.value as "task" | "uncertain")}
               >
-                <option value="task">通常タスク</option>
-                <option value="uncertain">不確実作業</option>
+                <option value="task">{t("member.kindTask")}</option>
+                <option value="uncertain">{t("member.kindUncertain")}</option>
               </select>
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">プロジェクト</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.projectLabel")}</span>
               <select
-                aria-label="プロジェクト"
+                aria-label={t("common.projectLabel")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={reqProject}
                 onChange={(e) => {
@@ -616,14 +620,14 @@ export function MyBucketView(props: { state: State; me: Member }) {
               </select>
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">所属パック（任意）</span>
+              <span className="text-xs text-[var(--dim)]">{t("leader.packOptional")}</span>
               <select
-                aria-label="所属パック"
+                aria-label={t("leader.packAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={reqGroup}
                 onChange={(e) => setReqGroup(e.target.value)}
               >
-                <option value="">プール</option>
+                <option value="">{t("common.pool")}</option>
                 {reqGroups.map((g) => (
                   <option key={g.id} value={String(g.id)}>
                     {g.name}
@@ -632,10 +636,10 @@ export function MyBucketView(props: { state: State; me: Member }) {
               </select>
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">タイトル</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.titleLabel")}</span>
               <input
                 {...FIELDS.requestAddition.title}
-                aria-label="申請タイトル"
+                aria-label={t("member.requestTitleAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={reqTitle}
                 onChange={(e) => setReqTitle(e.target.value)}
@@ -650,21 +654,21 @@ export function MyBucketView(props: { state: State; me: Member }) {
               />
             ) : null}
             <BucketSelect
-              label={reqKind === "task" ? "事前見積もりの希望" : "予算（上限3）"}
+              label={reqKind === "task" ? t("member.requestedInitial") : t("common.budgetMax")}
               value={reqBuckets}
               onChange={setReqBuckets}
               options={reqKind === "task" ? ESTIMATE_OPTIONS : BUDGET_OPTIONS}
             />
             <label className="block col-span-2">
-              <span className="text-xs text-[var(--dim)]">申請コメント（任意）</span>
+              <span className="text-xs text-[var(--dim)]">{t("member.requestComment")}</span>
               <textarea
                 {...FIELDS.requestAddition.comment}
-                aria-label="申請コメント"
+                aria-label={t("member.requestCommentAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 rows={2}
                 value={reqComment}
                 onChange={(e) => setReqComment(e.target.value)}
-                placeholder="追加が必要な理由など"
+                placeholder={t("member.requestCommentPh")}
               />
             </label>
           </div>
@@ -675,19 +679,19 @@ export function MyBucketView(props: { state: State; me: Member }) {
             disabled={!reqTitle.trim() || !reqProject || sendRequest.isPending}
             onClick={() => {
               if (!reqTitle.trim()) {
-                setErr("タイトルを入力してください");
+                setErr(t("common.enterTitle"));
                 return;
               }
               sendRequest.mutate();
             }}
           >
-            申請を送る
+            {t("member.sendRequest")}
           </button>
         </Card>
       </Section>
 
       {myRequests.length > 0 ? (
-        <Section title="自分の申請（履歴）">
+        <Section title={t("member.myRequests")}>
           <div className="space-y-2">
             {myRequests.map((a) => {
               const project = props.state.projects.find((p) => p.id === a.projectId);
@@ -698,7 +702,9 @@ export function MyBucketView(props: { state: State; me: Member }) {
               return (
                 <Card key={a.id}>
                   <p className="text-sm font-bold text-[var(--text)]">
-                    {a.kind === "task" ? "タスク追加" : "不確実作業の追加"}：{a.title}
+                    {a.kind === "task" ? t("leader.kindTaskAdd") : t("leader.kindUncertainAdd")}
+                    {t("ui.colon")}
+                    {a.title}
                     <span
                       className={`ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold ${
                         a.status === "approved"
@@ -708,16 +714,16 @@ export function MyBucketView(props: { state: State; me: Member }) {
                             : "text-[var(--accent-ink)]"
                       }`}
                     >
-                      {APPROVAL_STATUS_LABEL[a.status]}
+                      {approvalStatusLabels()[a.status]}
                     </span>
                   </p>
                   <p className="mt-0.5 text-xs text-[var(--dim)]">
                     {project?.name ?? ""}
-                    {group ? `／パック「${group.name}」` : "／プール"}
+                    {group ? t("member.metaPack", { name: group.name }) : t("member.metaPool")}
                     {a.buckets != null
                       ? a.kind === "task"
-                        ? `／事前見積もり ${fmtB(a.buckets)}`
-                        : `／予算 ${fmtB(a.buckets)}`
+                        ? t("member.metaInitial", { v: fmtB(a.buckets) })
+                        : t("member.metaBudget", { v: fmtB(a.buckets) })
                       : ""}
                   </p>
                   <ApprovalHistory state={props.state} approval={a} />
@@ -731,7 +737,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
         </Section>
       ) : null}
 
-      <Section title="自分の見積もり精度（推移）">
+      <Section title={t("member.myAccuracy")}>
         <Card>
           <AccuracyChart state={props.state} memberId={props.me.id} />
         </Card>

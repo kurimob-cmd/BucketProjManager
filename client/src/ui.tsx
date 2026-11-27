@@ -14,22 +14,23 @@ YAxis,
 } from "recharts";
 import type { Actions } from "../../server/src/actions";
 import { actionFields } from "./fields";
+import { useLang } from "./i18n";
 import {
-DIFFICULTY_LABEL,
-PROGRESS_STATUS_LABEL,
-STATUS_LABEL,
-VOLUME_LABEL,
 dayKind,
 dayNumber,
+difficultyLabels,
 fmtB,
 fmtDateTime,
 fmtRatio,
 memberAccuracy,
+progressStatusLabels,
 projectEvm,
 roundsOf,
 shiftDate,
+statusLabels,
 taskReadiness,
 todayStr,
+volumeLabels,
 type Alert,
 type Approval,
 type CalendarDay,
@@ -75,6 +76,7 @@ export function BucketSelect(props: {
   options: number[];
   allowEmpty?: boolean;
 }) {
+  const { t } = useLang();
   return (
     <label className="block">
       <span className="text-xs text-[var(--dim)]">{props.label}</span>
@@ -84,7 +86,7 @@ export function BucketSelect(props: {
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
       >
-        {props.allowEmpty ? <option value="">未設定</option> : null}
+        {props.allowEmpty ? <option value="">{t("ui.unset")}</option> : null}
         {props.options.map((o) => (
           <option key={o} value={String(o)}>
             {fmtB(o)}
@@ -106,17 +108,18 @@ export function VolumeDifficultySelects(props: {
   onVolume: (v: string) => void;
   onDifficulty: (v: string) => void;
 }) {
+  const { t } = useLang();
   return (
     <>
       <label className="block">
-        <span className="text-xs text-[var(--dim)]">ボリューム</span>
+        <span className="text-xs text-[var(--dim)]">{t("ui.volume")}</span>
         <select
-          aria-label="ボリューム"
+          aria-label={t("ui.volume")}
           className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
           value={props.volume}
           onChange={(e) => props.onVolume(e.target.value)}
         >
-          {Object.entries(VOLUME_LABEL).map(([k, v]) => (
+          {Object.entries(volumeLabels()).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>
@@ -124,14 +127,14 @@ export function VolumeDifficultySelects(props: {
         </select>
       </label>
       <label className="block">
-        <span className="text-xs text-[var(--dim)]">難易度</span>
+        <span className="text-xs text-[var(--dim)]">{t("ui.difficulty")}</span>
         <select
-          aria-label="難易度"
+          aria-label={t("ui.difficulty")}
           className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
           value={props.difficulty}
           onChange={(e) => props.onDifficulty(e.target.value)}
         >
-          {Object.entries(DIFFICULTY_LABEL).map(([k, v]) => (
+          {Object.entries(difficultyLabels()).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>
@@ -143,14 +146,19 @@ export function VolumeDifficultySelects(props: {
 }
 
 export function TaskMeta(props: { task: Task }) {
+  const { t: tr } = useLang();
   const t = props.task;
   return (
     <span className="text-xs text-[var(--dim)]">
-      量{VOLUME_LABEL[t.volume]}・難{DIFFICULTY_LABEL[t.difficulty]}
-      {"　"}事前 {fmtB(t.preEstimate)}
-      {t.reEstimate != null ? `　再 ${fmtB(t.reEstimate)}` : ""}
-      {t.actual != null ? `　実績 ${fmtB(t.actual)}` : ""}
-      {"　"}
+      {tr("ui.metaVolDiff", {
+        vol: volumeLabels()[t.volume],
+        diff: difficultyLabels()[t.difficulty],
+      })}
+      {tr("ui.metaSep")}
+      {tr("ui.metaInitial", { v: fmtB(t.preEstimate) })}
+      {t.reEstimate != null ? tr("ui.metaRe", { v: fmtB(t.reEstimate) }) : ""}
+      {t.actual != null ? tr("ui.metaActual", { v: fmtB(t.actual) }) : ""}
+      {tr("ui.metaSep")}
       <span
         className={
           t.status === "done"
@@ -160,9 +168,9 @@ export function TaskMeta(props: { task: Task }) {
               : undefined
         }
       >
-        {STATUS_LABEL[t.status]}
+        {statusLabels()[t.status]}
       </span>
-      {t.parentTaskId != null ? "　（継続タスク）" : ""}
+      {t.parentTaskId != null ? tr("ui.metaFollowUp") : ""}
     </span>
   );
 }
@@ -175,6 +183,7 @@ export function TaskMeta(props: { task: Task }) {
  * predecessor.
  */
 export function TaskReadinessBadge(props: { state: State; task: Task }) {
+  const { t: tr } = useLang();
   const t = props.task;
   if (t.predecessorId == null || t.status === "done" || t.status === "closed") return null;
   const pred = props.state.tasks.find((x) => x.id === t.predecessorId);
@@ -182,11 +191,11 @@ export function TaskReadinessBadge(props: { state: State; task: Task }) {
   const r = taskReadiness(props.state, t);
   return r.ready ? (
     <span className="ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--ok)]">
-      着手可（先行「{pred.title}」完了）
+      {tr("ui.readyBadge", { title: pred.title })}
     </span>
   ) : (
     <span className="ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--danger)]">
-      先行待ち（{r.waitingOn}）
+      {tr("ui.waitingBadge", { title: r.waitingOn ?? "" })}
     </span>
   );
 }
@@ -198,15 +207,19 @@ export function TaskReadinessBadge(props: { state: State; task: Task }) {
  * Requests that predate rounds render an honest "no recorded history".
  */
 export function ApprovalHistory(props: { state: State; approval: Approval }) {
+  const { t } = useLang();
   const rounds = roundsOf(props.state, props.approval.id);
   const nameOf = (id: number | null) =>
     id != null ? (props.state.members.find((m) => m.id === id)?.name ?? "?") : "—";
   if (rounds.length === 0) {
     return (
       <p className="mt-1 text-xs text-[var(--dim)]">
-        履歴・コメントの記録はありません（記録開始前の申請）。
+        {t("ui.historyNone")}
         {props.approval.requestedById != null
-          ? `申請者 ${nameOf(props.approval.requestedById)}・${fmtDateTime(props.approval.createdAt)}`
+          ? t("ui.historyRequestedBy", {
+              name: nameOf(props.approval.requestedById),
+              dt: fmtDateTime(props.approval.createdAt),
+            })
           : ""}
       </p>
     );
@@ -217,14 +230,19 @@ export function ApprovalHistory(props: { state: State; approval: Approval }) {
         <li key={r.id} className="text-xs text-[var(--dim)]">
           <p>
             <span className="font-bold text-[var(--text)]">
-              {rounds.length > 1 ? `ラウンド${r.round} 申請` : "申請"}
+              {rounds.length > 1 ? t("ui.roundSubmit", { n: r.round }) : t("ui.submit")}
             </span>
-            ：{nameOf(r.submittedById)}・{fmtDateTime(r.submittedAt)}
+            {t("ui.colon")}
+            {nameOf(r.submittedById)}
+            {t("ui.dotSep")}
+            {fmtDateTime(r.submittedAt)}
           </p>
           {r.comment ? (
-            <p className="mt-0.5 whitespace-pre-wrap text-[var(--text)]">「{r.comment}」</p>
+            <p className="mt-0.5 whitespace-pre-wrap text-[var(--text)]">
+              {t("common.quoted", { text: r.comment })}
+            </p>
           ) : (
-            <p className="mt-0.5">（申請コメントなし）</p>
+            <p className="mt-0.5">{t("ui.noSubmitComment")}</p>
           )}
           {r.decision ? (
             <>
@@ -232,20 +250,25 @@ export function ApprovalHistory(props: { state: State; approval: Approval }) {
                 <span
                   className={`font-bold ${r.decision === "approved" ? "text-[var(--ok)]" : "text-[var(--danger)]"}`}
                 >
-                  {r.decision === "approved" ? "承認" : "否決"}
+                  {r.decision === "approved"
+                    ? t("ui.decisionApproved")
+                    : t("ui.decisionRejected")}
                 </span>
-                ：{nameOf(r.decidedById)}・{fmtDateTime(r.decidedAt)}
+                {t("ui.colon")}
+                {nameOf(r.decidedById)}
+                {t("ui.dotSep")}
+                {fmtDateTime(r.decidedAt)}
               </p>
               {r.decisionComment ? (
                 <p className="mt-0.5 whitespace-pre-wrap text-[var(--text)]">
-                  「{r.decisionComment}」
+                  {t("common.quoted", { text: r.decisionComment })}
                 </p>
               ) : (
-                <p className="mt-0.5">（決裁コメントなし）</p>
+                <p className="mt-0.5">{t("ui.noDecisionComment")}</p>
               )}
             </>
           ) : (
-            <p className="mt-1">決裁待ち</p>
+            <p className="mt-1">{t("ui.awaitingDecision")}</p>
           )}
         </li>
       ))}
@@ -254,10 +277,11 @@ export function ApprovalHistory(props: { state: State; approval: Approval }) {
 }
 
 export function AlertsBanner(props: { alerts: Alert[] }) {
+  const { t } = useLang();
   if (props.alerts.length === 0) return null;
   return (
     <div className="mt-4 rounded-[var(--radius)] border border-[var(--danger)] bg-[var(--surface)] p-3">
-      <p className="text-sm font-bold text-[var(--danger)]">アラート（傾向）</p>
+      <p className="text-sm font-bold text-[var(--danger)]">{t("ui.alertsTitle")}</p>
       <ul className="mt-1 list-disc pl-5 text-sm text-[var(--text)]">
         {props.alerts.map((a) => (
           <li key={a.id}>{a.text}</li>
@@ -268,6 +292,7 @@ export function AlertsBanner(props: { alerts: Alert[] }) {
 }
 
 export function EvmPanel(props: { state: State; projectId: number }) {
+  const { t } = useLang();
   const evm = projectEvm(props.state.tasks, props.projectId, todayStr());
   const loe = props.state.uncertainWorks.filter(
     (u) => u.projectId === props.projectId && u.status === "active",
@@ -275,19 +300,19 @@ export function EvmPanel(props: { state: State; projectId: number }) {
   const loeBudget = loe.reduce((s, u) => s + u.budget, 0);
   const loeConsumed = loe.reduce((s, u) => s + u.consumed, 0);
   const cells: Array<{ label: string; value: string; hint?: string }> = [
-    { label: "BAC（事前見積もり合計）", value: fmtB(evm.bac) },
-    { label: "PV（計画）", value: fmtB(evm.pv) },
-    { label: "EV（出来高）", value: fmtB(evm.ev) },
-    { label: "AC（実績）", value: fmtB(evm.ac) },
+    { label: t("ui.evmBac"), value: fmtB(evm.bac) },
+    { label: t("ui.evmPv"), value: fmtB(evm.pv) },
+    { label: t("ui.evmEv"), value: fmtB(evm.ev) },
+    { label: t("ui.evmAc"), value: fmtB(evm.ac) },
     {
-      label: "SPI（EV/PV）",
+      label: t("ui.evmSpi"),
       value: fmtRatio(evm.spi),
-      hint: evm.spi != null && evm.spi < 1 ? "遅れ気味" : undefined,
+      hint: evm.spi != null && evm.spi < 1 ? t("ui.spiBehind") : undefined,
     },
     {
-      label: "CPI（EV/AC）",
+      label: t("ui.evmCpi"),
       value: fmtRatio(evm.cpi),
-      hint: evm.cpi != null && evm.cpi < 1 ? "見積もり超過気味" : undefined,
+      hint: evm.cpi != null && evm.cpi < 1 ? t("ui.cpiOver") : undefined,
     },
   ];
   return (
@@ -305,10 +330,9 @@ export function EvmPanel(props: { state: State; projectId: number }) {
         ))}
       </div>
       <p className="mt-2 text-xs text-[var(--dim)]">
-        単位はバケット。EVは0/100ルール（完了で100%、未完了は0）。タスク {evm.taskCount} 件中{" "}
-        {evm.doneCount} 件完了。
+        {t("ui.evmNote", { total: evm.taskCount, done: evm.doneCount })}
         {loe.length > 0
-          ? `不確実作業（LOE）はEVMに含めず、予算 ${fmtB(loeBudget)} に対して消費 ${fmtB(loeConsumed)} を別管理。`
+          ? t("ui.evmLoeNote", { budget: fmtB(loeBudget), consumed: fmtB(loeConsumed) })
           : ""}
       </p>
     </div>
@@ -350,6 +374,7 @@ export function GanttProgressChart(props: {
   /** Working-calendar overrides; non-working days get a shaded column. */
   calendarDays?: CalendarDay[];
 }) {
+  const { t } = useLang();
   const { rows, refDate } = props;
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -400,9 +425,9 @@ export function GanttProgressChart(props: {
       {props.hideDateControl ? null : (
         <div className="flex flex-wrap items-end gap-2">
           <label className="block">
-            <span className="text-xs text-[var(--dim)]">基準日（指定日）</span>
+            <span className="text-xs text-[var(--dim)]">{t("common.refDate")}</span>
             <input
-              aria-label="基準日"
+              aria-label={t("common.refDateAria")}
               type="date"
               className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
               value={refDate}
@@ -416,11 +441,9 @@ export function GanttProgressChart(props: {
             className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)]"
             onClick={() => props.onRefDateChange(todayStr())}
           >
-            今日に戻す
+            {t("common.backToToday")}
           </button>
-          <p className="text-xs text-[var(--dim)]">
-            基準線より左に膨らむ行＝遅延、右に出る行＝先行
-          </p>
+          <p className="text-xs text-[var(--dim)]">{t("ui.ganttHint")}</p>
         </div>
       )}
       {rows.length === 0 ? (
@@ -452,7 +475,7 @@ export function GanttProgressChart(props: {
                 className="num absolute top-0 text-[10px] font-bold text-[var(--danger)]"
                 style={{ left: refX, transform: "translateX(2px)" }}
               >
-                基準日 {refDate.slice(5).replace("-", "/")}
+                {t("ui.ganttRefLabel", { date: refDate.slice(5).replace("-", "/") })}
               </span>
             ) : null}
           </div>
@@ -491,9 +514,10 @@ export function GanttProgressChart(props: {
                   <p className="truncate text-sm text-[var(--text)]">{r.label}</p>
                   <p className="num truncate text-[11px] text-[var(--dim)]">
                     <span className="font-bold" style={{ color: progressStatusColor(r.status) }}>
-                      {PROGRESS_STATUS_LABEL[r.status]}
-                    </span>{" "}
-                    ・ {r.sub}
+                      {progressStatusLabels()[r.status]}
+                    </span>
+                    {t("ui.ganttSep")}
+                    {r.sub}
                   </p>
                 </div>
                 <div className="relative h-full flex-1">
@@ -577,22 +601,22 @@ export function GanttProgressChart(props: {
             ) : null}
           </div>
           <p className="mt-2 text-xs text-[var(--dim)]">
-            帯＝計画期間、帯の中の色＝基準日時点の進捗。進捗点を結んだ折れ線が稲妻線です。凡例：
+            {t("ui.ganttLegend1")}
             <span className="font-bold" style={{ color: "var(--danger)" }}>
-              ●遅延
+              {t("ui.ganttLegendBehind")}
             </span>
-            （基準線より左）
+            {t("ui.ganttLegendLeft")}
             <span className="font-bold" style={{ color: "var(--ok)" }}>
-              ●先行・完了
+              {t("ui.ganttLegendAhead")}
             </span>
-            （基準線より右）
+            {t("ui.ganttLegendRight")}
             <span className="font-bold" style={{ color: "var(--accent)" }}>
-              ●予定どおり
+              {t("ui.ganttLegendOnTrack")}
             </span>
             <span className="font-bold" style={{ color: "var(--dim)" }}>
-              ●未開始
+              {t("ui.ganttLegendFuture")}
             </span>
-            。灰色の列は非勤務日（土日・祝日・休日）です。
+            {t("ui.ganttLegendTail")}
           </p>
         </div>
       )}
@@ -601,17 +625,17 @@ export function GanttProgressChart(props: {
 }
 
 export function AccuracyChart(props: { state: State; memberId: number }) {
+  const { t } = useLang();
   const points = memberAccuracy(props.state.tasks, props.memberId);
   const [showList, setShowList] = useState(false);
   if (points.length === 0) {
-    return <p className="text-sm text-[var(--dim)]">完了したタスクがまだありません。</p>;
+    return <p className="text-sm text-[var(--dim)]">{t("ui.accEmpty")}</p>;
   }
   const avg = points.reduce((s, p) => s + p.ratio, 0) / points.length;
   return (
     <div>
       <p className="text-sm text-[var(--text)]">
-        実績 ÷ 再見積もり（1.00が一致）。直近{points.length}件の平均{" "}
-        <span className="num font-bold">{avg.toFixed(2)}</span>
+        {t("ui.accSummary", { n: points.length, avg: avg.toFixed(2) })}
       </p>
       <div className="mt-2 h-44 w-full">
         <ResponsiveContainer width="100%" height="100%">
@@ -620,7 +644,10 @@ export function AccuracyChart(props: { state: State; memberId: number }) {
             <XAxis dataKey="date" tick={{ fontSize: 11 }} minTickGap={30} />
             <YAxis tick={{ fontSize: 11 }} domain={[0, "auto"]} />
             <Tooltip
-              formatter={(value: unknown) => [`${Number(value).toFixed(2)}倍`, "実績/再見積もり"]}
+              formatter={(value: unknown) => [
+                t("ui.accTimes", { v: Number(value).toFixed(2) }),
+                t("ui.accTooltipName"),
+              ]}
               labelFormatter={(label: unknown, payload: unknown) => {
                 const p = (payload as Array<{ payload?: { title?: string } }>)[0]?.payload;
                 return `${String(label)} ${p?.title ?? ""}`;
@@ -636,14 +663,15 @@ export function AccuracyChart(props: { state: State; memberId: number }) {
         className="mt-1 text-sm text-[var(--accent-ink)] underline"
         onClick={() => setShowList((v) => !v)}
       >
-        {showList ? "内訳を閉じる" : "タスク別の内訳を見る"}
+        {showList ? t("ui.accHide") : t("ui.accShow")}
       </button>
       {showList ? (
         <ul className="mt-1 space-y-1">
           {points.map((p, i) => (
             <li key={i} className="text-sm text-[var(--text)]">
-              <span className="num text-[var(--dim)]">{p.date}</span> {p.title}：
-              <span className="num">{p.ratio.toFixed(2)}倍</span>
+              <span className="num text-[var(--dim)]">{p.date}</span> {p.title}
+              {t("ui.colon")}
+              <span className="num">{t("ui.accTimes", { v: p.ratio.toFixed(2) })}</span>
             </li>
           ))}
         </ul>

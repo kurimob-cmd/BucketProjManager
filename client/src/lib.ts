@@ -4,6 +4,7 @@
 
 import type { ApiResponse } from "./api";
 import { api } from "./api";
+import { getLang, t as tr, type Lang } from "./i18n";
 
 export type State = ApiResponse<typeof api, "getState">;
 export type Project = State["projects"][number];
@@ -28,12 +29,27 @@ export function frameChangesOf(state: State, groupId: number): FrameChange[] {
 
 export type DayKind = "holiday" | "dayoff" | "working" | "weekend" | null;
 
-export const DAY_KIND_LABEL: Record<"holiday" | "dayoff" | "working" | "weekend", string> = {
-  holiday: "祝日",
-  dayoff: "休日",
-  working: "勤務日",
-  weekend: "週末",
+export const DAY_KIND_LABEL: Record<
+  Lang,
+  Record<"holiday" | "dayoff" | "working" | "weekend", string>
+> = {
+  ja: {
+    holiday: "祝日",
+    dayoff: "休日",
+    working: "勤務日",
+    weekend: "週末",
+  },
+  en: {
+    holiday: "Holiday",
+    dayoff: "Day off",
+    working: "Working day",
+    weekend: "Weekend",
+  },
 };
+
+export function dayKindLabels(): Record<"holiday" | "dayoff" | "working" | "weekend", string> {
+  return DAY_KIND_LABEL[getLang()];
+}
 
 /**
  * What kind of day a date is: an explicit calendar override wins;
@@ -63,11 +79,22 @@ export function nextWorkingDay(days: CalendarDay[], date: string): string {
   return cur;
 }
 
-export const APPROVAL_STATUS_LABEL: Record<Approval["status"], string> = {
-  pending: "承認待ち",
-  approved: "承認済み",
-  rejected: "否決（再申請可能）",
+export const APPROVAL_STATUS_LABEL: Record<Lang, Record<Approval["status"], string>> = {
+  ja: {
+    pending: "承認待ち",
+    approved: "承認済み",
+    rejected: "否決（再申請可能）",
+  },
+  en: {
+    pending: "Pending",
+    approved: "Approved",
+    rejected: "Rejected (can resubmit)",
+  },
 };
+
+export function approvalStatusLabels(): Record<Approval["status"], string> {
+  return APPROVAL_STATUS_LABEL[getLang()];
+}
 
 /** "2026-11-27T13:23:16.885Z" -> "2026-11-27 22:23" (viewer-local). */
 export function fmtDateTime(iso: string | null | undefined): string {
@@ -85,22 +112,28 @@ export function roundsOf(state: State, requestId: number): ApprovalRound[] {
     .sort((a, b) => a.round - b.round || a.id - b.id);
 }
 
-export const VOLUME_LABEL: Record<Task["volume"], string> = {
-  small: "小",
-  medium: "中",
-  large: "大",
+export const VOLUME_LABEL: Record<Lang, Record<Task["volume"], string>> = {
+  ja: { small: "小", medium: "中", large: "大" },
+  en: { small: "Small", medium: "Medium", large: "Large" },
 };
-export const DIFFICULTY_LABEL: Record<Task["difficulty"], string> = {
-  low: "低",
-  medium: "中",
-  high: "高",
+export const DIFFICULTY_LABEL: Record<Lang, Record<Task["difficulty"], string>> = {
+  ja: { low: "低", medium: "中", high: "高" },
+  en: { low: "Low", medium: "Medium", high: "High" },
 };
-export const STATUS_LABEL: Record<Task["status"], string> = {
-  pool: "プール",
-  assigned: "割当済",
-  done: "完了",
-  closed: "未完了クローズ",
+export const STATUS_LABEL: Record<Lang, Record<Task["status"], string>> = {
+  ja: { pool: "プール", assigned: "割当済", done: "完了", closed: "未完了クローズ" },
+  en: { pool: "Pool", assigned: "Assigned", done: "Done", closed: "Closed (incomplete)" },
 };
+
+export function volumeLabels(): Record<Task["volume"], string> {
+  return VOLUME_LABEL[getLang()];
+}
+export function difficultyLabels(): Record<Task["difficulty"], string> {
+  return DIFFICULTY_LABEL[getLang()];
+}
+export function statusLabels(): Record<Task["status"], string> {
+  return STATUS_LABEL[getLang()];
+}
 
 export function dateStr(d: Date): string {
   const y = d.getFullYear();
@@ -198,13 +231,26 @@ export function projectEvm(tasks: Task[], projectId: number, today: string): Evm
 
 export type ProgressStatus = "done" | "behind" | "ahead" | "ontrack" | "future";
 
-export const PROGRESS_STATUS_LABEL: Record<ProgressStatus, string> = {
-  done: "完了",
-  behind: "遅延",
-  ahead: "先行",
-  ontrack: "予定どおり",
-  future: "未開始",
+export const PROGRESS_STATUS_LABEL: Record<Lang, Record<ProgressStatus, string>> = {
+  ja: {
+    done: "完了",
+    behind: "遅延",
+    ahead: "先行",
+    ontrack: "予定どおり",
+    future: "未開始",
+  },
+  en: {
+    done: "Done",
+    behind: "Behind",
+    ahead: "Ahead",
+    ontrack: "On track",
+    future: "Not started",
+  },
 };
+
+export function progressStatusLabels(): Record<ProgressStatus, string> {
+  return PROGRESS_STATUS_LABEL[getLang()];
+}
 
 export interface GanttRow {
   key: string;
@@ -339,15 +385,23 @@ export function taskGanttRows(state: State, group: Group, refDate: string): Gant
     const shortDate = (d: string | null | undefined) =>
       d ? d.slice(5).replace("-", "/") : "";
     const sub = [
-      t.plannedDate ? `計画 ${shortDate(t.plannedDate)}` : "未割当",
-      doneAsOf ? `完了 ${shortDate(t.completedDate)}` : closedAsOf ? "未完了クローズ" : null,
+      t.plannedDate
+        ? tr("lib.subPlanned", { date: shortDate(t.plannedDate) })
+        : tr("lib.subUnassigned"),
+      doneAsOf
+        ? tr("lib.subDone", { date: shortDate(t.completedDate) })
+        : closedAsOf
+          ? tr("lib.subClosed")
+          : null,
       t.predecessorId != null
-        ? `先行 ${state.tasks.find((x) => x.id === t.predecessorId)?.title ?? "?"}`
+        ? tr("lib.subPredecessor", {
+            title: state.tasks.find((x) => x.id === t.predecessorId)?.title ?? "?",
+          })
         : null,
-      `事前 ${fmtB(t.preEstimate)}`,
+      tr("lib.subInitial", { v: fmtB(t.preEstimate) }),
     ]
       .filter((p) => p != null)
-      .join(" ・ ");
+      .join(getLang() === "ja" ? " ・ " : " · ");
     return {
       key: `task-${t.id}`,
       label: t.title,
@@ -511,7 +565,11 @@ export function packGanttRows(state: State, projectId: number, refDate: string):
     return {
       key: `pack-${g.id}`,
       label: g.name,
-      sub: `EV ${fmtB(ev)}／枠 ${fmtB(g.frame)} ・ ${Math.round(progress * 100)}%`,
+      sub: tr("lib.packSub", {
+        ev: fmtB(ev),
+        frame: fmtB(g.frame),
+        pct: Math.round(progress * 100),
+      }),
       planStart: w.start,
       planEnd: w.end,
       progress,
@@ -540,7 +598,7 @@ export function computeAlerts(state: State, projectId: number): Alert[] {
     if (sum > g.frame) {
       alerts.push({
         id: `frame-${g.id}`,
-        text: `パック「${g.name}」の中身の合計 ${fmtB(sum)} が枠 ${fmtB(g.frame)} を超えています`,
+        text: tr("lib.alertFrame", { name: g.name, sum: fmtB(sum), frame: fmtB(g.frame) }),
       });
     }
   }
@@ -554,7 +612,7 @@ export function computeAlerts(state: State, projectId: number): Alert[] {
     if (avg >= 1.3) {
       alerts.push({
         id: "reestimate-trend",
-        text: `再見積もりが事前見積もりを上回る傾向が続いています（直近${reRatios.length}件の平均 ${avg.toFixed(2)}倍）`,
+        text: tr("lib.alertRe", { n: reRatios.length, avg: avg.toFixed(2) }),
       });
     }
   }
@@ -579,7 +637,10 @@ export function computeAlerts(state: State, projectId: number): Alert[] {
     if (olderCpi != null && recentCpi != null && recentCpi < 0.9 && recentCpi < olderCpi - 0.1) {
       alerts.push({
         id: "cpi-trend",
-        text: `CPIが悪化傾向です（前回 ${olderCpi.toFixed(2)} → 直近 ${recentCpi.toFixed(2)}）`,
+        text: tr("lib.alertCpi", {
+          prev: olderCpi.toFixed(2),
+          recent: recentCpi.toFixed(2),
+        }),
       });
     }
   }
@@ -627,7 +688,7 @@ export function memberBreakdown(
   memberId: number,
   by: "difficulty" | "volume",
 ): BreakdownRow[] {
-  const labels = by === "difficulty" ? DIFFICULTY_LABEL : VOLUME_LABEL;
+  const labels = by === "difficulty" ? difficultyLabels() : volumeLabels();
   const keys = Object.keys(labels) as Array<Task["difficulty"] | Task["volume"]>;
   return keys.map((key) => {
     const mine = tasks.filter(

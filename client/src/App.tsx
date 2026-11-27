@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { useLang } from "./i18n";
 import { computeAlerts, type State } from "./lib";
 import { AlertsBanner, Card, ErrText, FIELDS } from "./ui";
 import { ApprovalsView, CalendarView, GroupsView, LightningView, MembersView, ProjectView } from "./LeaderViews";
@@ -26,7 +27,37 @@ function SafeAreaTopScrim(props: { backgroundColor: string }) {
   );
 }
 
+// Language switcher shown in the header on every screen. The language
+// names themselves are intentionally not translated.
+function LangToggle() {
+  const { lang, setLang, t } = useLang();
+  const btn = (active: boolean) =>
+    `px-3 py-1.5 text-sm ${
+      active
+        ? "bg-[var(--accent)] font-bold text-white"
+        : "text-[var(--text)]"
+    }`;
+  return (
+    <div className="block">
+      <span className="text-xs text-[var(--dim)]">{t("app.langGroup")}</span>
+      <div
+        role="group"
+        aria-label={t("app.langGroup")}
+        className="mt-0.5 flex overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface)]"
+      >
+        <button type="button" className={btn(lang === "ja")} onClick={() => setLang("ja")}>
+          日本語
+        </button>
+        <button type="button" className={btn(lang === "en")} onClick={() => setLang("en")}>
+          English
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SetupPanel(props: { state: State }) {
+  const { t } = useLang();
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: ["state"] });
   const [err, setErr] = useState<string | null>(null);
@@ -51,17 +82,15 @@ function SetupPanel(props: { state: State }) {
   });
   return (
     <Card className="mt-6">
-      <h2 className="text-base font-bold text-[var(--text)]">はじめに</h2>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        1日＝1バケット（6時間）で仕事を管理します。まずプロジェクトと人を登録してください。リーダーが成果物ごとに「パック」と枠を作り、メンバーがプールからタスクを自分のバケットへ引く運用です。
-      </p>
+      <h2 className="text-base font-bold text-[var(--text)]">{t("app.setupTitle")}</h2>
+      <p className="mt-1 text-sm text-[var(--dim)]">{t("app.setupIntro")}</p>
       {props.state.projects.length === 0 ? (
         <div className="mt-4">
           <label className="block">
-            <span className="text-xs text-[var(--dim)]">プロジェクト名</span>
+            <span className="text-xs text-[var(--dim)]">{t("app.projectName")}</span>
             <input
               {...FIELDS.createProject.name}
-              aria-label="プロジェクト名"
+              aria-label={t("app.projectName")}
               className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
@@ -73,7 +102,7 @@ function SetupPanel(props: { state: State }) {
             disabled={!projectName.trim() || addProject.isPending}
             onClick={() => addProject.mutate()}
           >
-            プロジェクトを作成
+            {t("app.createProject")}
           </button>
         </div>
       ) : null}
@@ -81,25 +110,25 @@ function SetupPanel(props: { state: State }) {
         <div className="mt-4">
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">名前</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.nameLabel")}</span>
               <input
                 {...FIELDS.createMember.name}
-                aria-label="メンバー名"
+                aria-label={t("app.memberName")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={memberName}
                 onChange={(e) => setMemberName(e.target.value)}
               />
             </label>
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">役割</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.roleLabel")}</span>
               <select
-                aria-label="役割"
+                aria-label={t("common.roleLabel")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={memberRole}
                 onChange={(e) => setMemberRole(e.target.value as "leader" | "member")}
               >
-                <option value="leader">リーダー</option>
-                <option value="member">メンバー</option>
+                <option value="leader">{t("common.leader")}</option>
+                <option value="member">{t("common.member")}</option>
               </select>
             </label>
           </div>
@@ -109,7 +138,7 @@ function SetupPanel(props: { state: State }) {
             disabled={!memberName.trim() || addMember.isPending}
             onClick={() => addMember.mutate()}
           >
-            人を追加
+            {t("app.addPerson")}
           </button>
         </div>
       ) : null}
@@ -119,6 +148,7 @@ function SetupPanel(props: { state: State }) {
 }
 
 export function App() {
+  const { t } = useLang();
   const qc = useQueryClient();
   const stateQuery = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
   const [perspective, setPerspective] = useState<Perspective>({ kind: "leader" });
@@ -165,7 +195,10 @@ export function App() {
       <div className="min-h-screen bg-[var(--bg)]">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <main className="mx-auto max-w-3xl px-4 py-10">
-          <p className="text-sm text-[var(--dim)]">読み込み中…</p>
+          <div className="flex justify-end">
+            <LangToggle />
+          </div>
+          <p className="text-sm text-[var(--dim)]">{t("app.loading")}</p>
         </main>
       </div>
     );
@@ -175,8 +208,11 @@ export function App() {
       <div className="min-h-screen bg-[var(--bg)]">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <main className="mx-auto max-w-3xl px-4 py-10">
+          <div className="flex justify-end">
+            <LangToggle />
+          </div>
           <p className="text-sm text-[var(--danger)]">
-            読み込みに失敗しました：{stateQuery.error?.message ?? "不明なエラー"}
+            {t("app.loadFailed", { msg: stateQuery.error?.message ?? t("app.unknownError") })}
           </p>
         </main>
       </div>
@@ -191,12 +227,15 @@ export function App() {
   const ready = state.projects.length > 0 && state.members.length > 0;
 
   const leaderTabs: Array<{ key: typeof leaderTab; label: string }> = [
-    { key: "groups", label: "パック管理" },
-    { key: "approvals", label: pendingCount > 0 ? `承認（${pendingCount}）` : "承認" },
-    { key: "lightning", label: "稲妻線" },
-    { key: "project", label: "プロジェクト" },
-    { key: "members", label: "メンバー" },
-    { key: "calendar", label: "カレンダー" },
+    { key: "groups", label: t("app.tabPacks") },
+    {
+      key: "approvals",
+      label: pendingCount > 0 ? t("app.tabApprovalsCount", { n: pendingCount }) : t("app.tabApprovals"),
+    },
+    { key: "lightning", label: t("app.tabLightning") },
+    { key: "project", label: t("app.tabProject") },
+    { key: "members", label: t("app.tabMembers") },
+    { key: "calendar", label: t("app.tabCalendar") },
   ];
 
   return (
@@ -205,9 +244,9 @@ export function App() {
       <main className="mx-auto max-w-3xl px-4 pb-10">
         <div className="flex flex-wrap items-end gap-2 pt-4">
           <label className="block">
-            <span className="text-xs text-[var(--dim)]">視点</span>
+            <span className="text-xs text-[var(--dim)]">{t("app.viewAs")}</span>
             <select
-              aria-label="視点"
+              aria-label={t("app.viewAs")}
               className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm font-bold text-[var(--text)]"
               value={perspective.kind === "leader" ? "leader" : `member:${perspective.memberId}`}
               onChange={(e) => {
@@ -216,19 +255,22 @@ export function App() {
                 else setPerspective({ kind: "member", memberId: Number(v.slice("member:".length)) });
               }}
             >
-              <option value="leader">リーダー視点</option>
+              <option value="leader">{t("app.leaderView")}</option>
               {state.members.map((m) => (
                 <option key={m.id} value={`member:${m.id}`}>
-                  {m.name}（{m.role === "leader" ? "リーダー" : "メンバー"}）として
+                  {t("app.viewAsMember", {
+                    name: m.name,
+                    role: t(m.role === "leader" ? "common.leader" : "common.member"),
+                  })}
                 </option>
               ))}
             </select>
           </label>
           {state.projects.length > 0 ? (
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">プロジェクト</span>
+              <span className="text-xs text-[var(--dim)]">{t("common.projectLabel")}</span>
               <select
-                aria-label="プロジェクト"
+                aria-label={t("common.projectLabel")}
                 className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={selectedProjectId ?? ""}
                 onChange={(e) => setProjectId(Number(e.target.value))}
@@ -247,17 +289,18 @@ export function App() {
               className="py-1.5 text-sm text-[var(--accent-ink)] underline"
               onClick={() => setShowProjectForm((v) => !v)}
             >
-              ＋プロジェクト
+              {t("app.addProject")}
             </button>
           ) : null}
+          <LangToggle />
         </div>
         {showProjectForm && perspective.kind === "leader" ? (
           <div className="mt-2 flex flex-wrap items-end gap-2">
             <label className="block">
-              <span className="text-xs text-[var(--dim)]">新しいプロジェクト名</span>
+              <span className="text-xs text-[var(--dim)]">{t("app.newProjectName")}</span>
               <input
                 {...FIELDS.createProject.name}
-                aria-label="新しいプロジェクト名"
+                aria-label={t("app.newProjectName")}
                 className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={newProjectName}
                 onChange={(e) => setNewProjectName(e.target.value)}
@@ -269,7 +312,7 @@ export function App() {
               disabled={!newProjectName.trim() || addProject.isPending}
               onClick={() => addProject.mutate()}
             >
-              作成
+              {t("common.create")}
             </button>
             {selectedProjectId != null ? (
               <button
@@ -277,7 +320,7 @@ export function App() {
                 className="px-2 py-2 text-sm text-[var(--danger)]"
                 onClick={() => deleteProject.mutate(selectedProjectId)}
               >
-                選択中のプロジェクトを削除
+                {t("app.deleteSelectedProject")}
               </button>
             ) : null}
           </div>
@@ -288,19 +331,19 @@ export function App() {
 
         {ready && perspective.kind === "leader" ? (
           <>
-            <nav aria-label="リーダー画面" className="mt-4 flex flex-wrap gap-1">
-              {leaderTabs.map((t) => (
+            <nav aria-label={t("app.navLeader")} className="mt-4 flex flex-wrap gap-1">
+              {leaderTabs.map((tab) => (
                 <button
-                  key={t.key}
+                  key={tab.key}
                   type="button"
                   className={`rounded-full px-3 py-1.5 text-sm ${
-                    leaderTab === t.key
+                    leaderTab === tab.key
                       ? "bg-[var(--accent)] font-bold text-white"
                       : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
                   }`}
-                  onClick={() => setLeaderTab(t.key)}
+                  onClick={() => setLeaderTab(tab.key)}
                 >
-                  {t.label}
+                  {tab.label}
                 </button>
               ))}
             </nav>
@@ -324,7 +367,7 @@ export function App() {
 
         {ready && perspective.kind === "member" && me ? (
           <>
-            <nav aria-label="メンバー画面" className="mt-4 flex flex-wrap gap-1">
+            <nav aria-label={t("app.navMember")} className="mt-4 flex flex-wrap gap-1">
               <button
                 type="button"
                 className={`rounded-full px-3 py-1.5 text-sm ${
@@ -334,7 +377,7 @@ export function App() {
                 }`}
                 onClick={() => setMemberTab("bucket")}
               >
-                マイバケット
+                {t("app.tabMyBucket")}
               </button>
               <button
                 type="button"
@@ -345,7 +388,7 @@ export function App() {
                 }`}
                 onClick={() => setMemberTab("status")}
               >
-                プロジェクト状況
+                {t("app.tabProjectStatus")}
               </button>
             </nav>
             {memberTab === "bucket" ? <MyBucketView state={state} me={me} /> : null}
@@ -359,9 +402,7 @@ export function App() {
         ) : null}
 
         {ready && perspective.kind === "member" && !me ? (
-          <p className="mt-6 text-sm text-[var(--dim)]">
-            メンバーが選択されていません。視点から人を選んでください。
-          </p>
+          <p className="mt-6 text-sm text-[var(--dim)]">{t("app.noMemberSelected")}</p>
         ) : null}
       </main>
     </div>

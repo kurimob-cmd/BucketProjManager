@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { LangProvider } from "./i18n";
 import "./theme.css";
 
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
@@ -14,9 +15,11 @@ const queryClient = new QueryClient();
 createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <div className="app-root">
-        <App />
-      </div>
+      <LangProvider>
+        <div className="app-root">
+          <App />
+        </div>
+      </LangProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

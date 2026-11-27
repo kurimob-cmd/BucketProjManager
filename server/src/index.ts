@@ -46,18 +46,26 @@ const server = Bun.serve({
       if (req.method !== "POST") {
         return Response.json({ error: "Method not allowed" }, { status: 405 });
       }
+      let lang: "ja" | "en" = "ja";
       try {
-        const body = (await req.json()) as { action?: unknown; args?: unknown };
+        const body = (await req.json()) as {
+          action?: unknown;
+          args?: unknown;
+          lang?: unknown;
+        };
         if (typeof body?.action !== "string") {
           return Response.json(
             { error: "Request body must be {action, args}" },
             { status: 400 },
           );
         }
-        const result = await runAction(Actions, body.action, body.args);
+        // The client sends its selected UI language outside `args`; the
+        // server localizes its error messages accordingly.
+        lang = body.lang === "en" ? "en" : "ja";
+        const result = await runAction(Actions, body.action, body.args, lang);
         return Response.json(result ?? null);
       } catch (error) {
-        return Response.json({ error: errorMessage(error) }, { status: 400 });
+        return Response.json({ error: errorMessage(error, lang) }, { status: 400 });
       }
     }
     if (req.method === "GET" || req.method === "HEAD") {
