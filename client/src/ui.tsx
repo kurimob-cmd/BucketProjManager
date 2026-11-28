@@ -395,6 +395,12 @@ export function GanttProgressChart(props: {
   for (const r of rows) {
     if (r.planStart) minDay = Math.min(minDay, dayNumber(r.planStart));
     if (r.planEnd) maxDay = Math.max(maxDay, dayNumber(r.planEnd));
+    if (r.moment != null) {
+      // Points are anchored at the reference date and can land outside
+      // the planned bars (early finishes shift right of the line).
+      minDay = Math.min(minDay, Math.floor(r.moment));
+      maxDay = Math.max(maxDay, Math.ceil(r.moment));
+    }
   }
   const startDay = minDay - 1;
   const endDay = maxDay + 2;
