@@ -29,7 +29,25 @@ export const members = sqliteTable("members", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
   role: text("role", { enum: ["leader", "member"] }).notNull(),
+  // Login password hash (Bun.password), set by a leader from the member
+  // management screen. Null = no password yet, the member cannot log in.
+  // The hash is never returned to clients; getState exposes only a
+  // hasPassword boolean.
+  passwordHash: text("password_hash"),
   createdAt: createdAt(),
+});
+
+// Server-side login sessions. The row id IS the session token (an
+// unguessable random hex string) carried by the httpOnly `bpm_session`
+// cookie. A session is valid until expiresAt (7 days after creation);
+// expired rows are deleted lazily when presented.
+export const sessions = sqliteTable("sessions", {
+  id: text("id").primaryKey(),
+  memberId: integer("member_id")
+    .notNull()
+    .references(() => members.id),
+  createdAt: createdAt(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
 
 export const bucketGroups = sqliteTable("bucket_groups", {

@@ -11,6 +11,9 @@
 // All dates are computed relative to the day the script runs, so the demo
 // always looks "in progress" no matter when it is seeded.
 //
+// Every demo member gets the login password "demo" (stored only as a
+// Bun.password hash), so the seeded app can be logged into right away.
+//
 // Usage:
 //   bun run seed:demo            # seed an empty database
 //   bun run seed:demo -- --force # wipe ALL existing data first, then seed
@@ -60,6 +63,7 @@ if (force) {
   await db.delete(schema.dayBuckets);
   await db.delete(schema.bucketGroups);
   await db.delete(schema.calendarDays);
+  await db.delete(schema.sessions);
   await db.delete(schema.members);
   await db.delete(schema.projects);
 }
@@ -72,10 +76,12 @@ const [project] = await db
   .returning({ id: schema.projects.id });
 const pid = project!.id;
 
+const DEMO_PASSWORD_HASH = await Bun.password.hash("demo");
+
 async function member(name: string, role: "leader" | "member") {
   const [row] = await db
     .insert(schema.members)
-    .values({ name, role, createdAt: BASE })
+    .values({ name, role, passwordHash: DEMO_PASSWORD_HASH, createdAt: BASE })
     .returning({ id: schema.members.id });
   return row!.id;
 }
@@ -260,4 +266,5 @@ console.log("  プロジェクト: ECサイト リニューアル");
 console.log("  パック: 要件定義 → 基本設計 → 詳細設計 → 製造・単体テスト（先行関係つき）");
 console.log("  メンバー: リーダー1名 + メンバー3名 / タスク: 36件（完了10・進行中2・プール24）");
 console.log("  不確実作業: 1件（予算3バケット）");
+console.log("  ログイン: 全員パスワード demo でログインできます（例: 佐藤 健 / demo）");
 console.log("サーバーを起動すると、そのままの状態で各画面を確認できます: bun run start");

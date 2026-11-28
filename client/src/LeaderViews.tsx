@@ -1264,6 +1264,62 @@ export function ProjectView(props: { state: State; projectId: number }) {
 
 /* ---------------- Members ---------------- */
 
+/* ---------------- Member management ---------------- */
+
+function MemberPasswordForm(props: { memberId: number }) {
+  const { t } = useLang();
+  const refresh = useRefresh();
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const setPw = useMutation({
+    mutationFn: async () =>
+      await api.setMemberPassword({ memberId: props.memberId, password }),
+    onSuccess: () => {
+      refresh();
+      setPassword("");
+      setSaved(true);
+    },
+    onError: (e) => {
+      setSaved(false);
+      setErr(e.message);
+    },
+  });
+  return (
+    <div className="mt-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="password"
+          aria-label={t("auth.passwordLabel")}
+          placeholder={t("auth.newPasswordPlaceholder")}
+          className="w-56 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            setSaved(false);
+          }}
+        />
+        <button
+          type="button"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)] disabled:opacity-50"
+          disabled={password.length < 6 || setPw.isPending}
+          onClick={() => {
+            setErr(null);
+            setSaved(false);
+            setPw.mutate();
+          }}
+        >
+          {t("auth.setPasswordButton")}
+        </button>
+        {saved ? (
+          <span className="text-xs text-[var(--dim)]">{t("auth.passwordSaved")}</span>
+        ) : null}
+      </div>
+      <ErrText text={err} />
+    </div>
+  );
+}
+
 export function MembersView(props: { state: State }) {
   const { t } = useLang();
   const refresh = useRefresh();
@@ -1331,24 +1387,30 @@ export function MembersView(props: { state: State }) {
           </button>
           <ul className="mt-3 divide-y divide-[var(--border)]">
             {props.state.members.map((m) => (
-              <li key={m.id} className="flex items-center gap-2 py-2">
-                <button
-                  type="button"
-                  className={`text-sm ${selected?.id === m.id ? "font-bold text-[var(--text)]" : "text-[var(--accent-ink)] underline"}`}
-                  onClick={() => setSelectedId(m.id)}
-                >
-                  {m.name}
-                </button>
-                <span className="text-xs text-[var(--dim)]">
-                  {m.role === "leader" ? t("common.leader") : t("common.member")}
-                </span>
-                <button
-                  type="button"
-                  className="ml-auto text-xs text-[var(--danger)]"
-                  onClick={() => del.mutate(m.id)}
-                >
-                  {t("common.delete")}
-                </button>
+              <li key={m.id} className="py-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className={`text-sm ${selected?.id === m.id ? "font-bold text-[var(--text)]" : "text-[var(--accent-ink)] underline"}`}
+                    onClick={() => setSelectedId(m.id)}
+                  >
+                    {m.name}
+                  </button>
+                  <span className="text-xs text-[var(--dim)]">
+                    {m.role === "leader" ? t("common.leader") : t("common.member")}
+                  </span>
+                  <span className="text-xs text-[var(--dim)]">
+                    {m.hasPassword ? t("auth.passwordSet") : t("auth.passwordNotSet")}
+                  </span>
+                  <button
+                    type="button"
+                    className="ml-auto text-xs text-[var(--danger)]"
+                    onClick={() => del.mutate(m.id)}
+                  >
+                    {t("common.delete")}
+                  </button>
+                </div>
+                <MemberPasswordForm memberId={m.id} />
               </li>
             ))}
           </ul>

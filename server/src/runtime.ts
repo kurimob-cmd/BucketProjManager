@@ -15,16 +15,25 @@ import { db } from "./db";
 /** UI language chosen on the client; used to localize error messages. */
 export type Lang = "ja" | "en";
 
+/** The logged-in member, resolved from the session cookie in index.ts. */
+export interface SessionUser {
+  id: number;
+  role: "leader" | "member";
+}
+
 export interface ActionContext {
   db<TSchema extends Record<string, unknown>>(): BunSQLiteDatabase<TSchema>;
   invalidateQueries(): void;
   lang: Lang;
+  /** Null only if a handler ever runs outside the authenticated gate. */
+  user: SessionUser | null;
 }
 
 const context: ActionContext = {
   db: (() => db) as unknown as ActionContext["db"],
   invalidateQueries: () => {},
   lang: "ja",
+  user: null,
 };
 
 export interface ActionDef<Req extends z.ZodType = z.ZodType, Res = unknown> {
@@ -47,13 +56,14 @@ export async function runAction(
   name: string,
   args: unknown,
   lang: Lang = "ja",
+  user: SessionUser | null = null,
 ): Promise<unknown> {
   const def = actions[name];
   if (!def) {
     throw new Error(`Unknown action: ${name}`);
   }
   const parsed = def.request.parse(args ?? {});
-  return def.handler({ ...context, lang }, parsed);
+  return def.handler({ ...context, lang, user }, parsed);
 }
 
 // The two custom zod messages defined in actions.ts, in English. Zod's
@@ -61,6 +71,7 @@ export async function runAction(
 const ZOD_MESSAGE_EN: Record<string, string> = {
   "0.5バケット刻みで入力してください": "Enter a value in 0.5-bucket steps",
   "日付は YYYY-MM-DD 形式です": "Date must be in YYYY-MM-DD format",
+  "パスワードは6文字以上で入力してください": "Password must be at least 6 characters",
 };
 
 /** Formats a caught error into a user-facing message for the client. */

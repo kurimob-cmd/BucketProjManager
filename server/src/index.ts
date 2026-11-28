@@ -1,8 +1,14 @@
 // Standalone HTTP server (Bun.serve).
 //
+// - POST /auth/* handles password login (see auth.ts): members log in
+//   with a leader-issued password and get a server-side session in the
+//   httpOnly `bpm_session` cookie.
 // - POST /actions accepts {action, args}, validates the args against
 //   the action's zod schema, runs the handler and returns its result
-//   as JSON. Errors are returned as {error: message} with status 400.
+//   as JSON. Login is required: without a valid session the request is
+//   rejected with 401 (except during initial setup, while no member
+//   has a password yet — see auth.ts). Handler errors are returned as
+//   {error: message} with status 400.
 // - Everything else is served from client/dist (the built client),
 //   with an SPA fallback to index.html.
 //
@@ -11,6 +17,7 @@
 
 import path from "node:path";
 import { Actions } from "./actions";
+import { authMsg, getSessionUser, handleAuthRequest, isBootstrapMode } from "./auth";
 import { errorMessage, runAction } from "./runtime";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -42,6 +49,9 @@ const server = Bun.serve({
   port,
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith("/auth/")) {
+      return handleAuthRequest(req);
+    }
     if (url.pathname === "/actions") {
       if (req.method !== "POST") {
         return Response.json({ error: "Method not allowed" }, { status: 405 });
@@ -62,7 +72,25 @@ const server = Bun.serve({
         // The client sends its selected UI language outside `args`; the
         // server localizes its error messages accordingly.
         lang = body.lang === "en" ? "en" : "ja";
-        const result = await runAction(Actions, body.action, body.args, lang);
+        // Login gate: every action needs a session, except during the
+        // initial-setup window (no member has a password yet), where
+        // requests run as a virtual leader so the first accounts and
+        // passwords can be created from the UI.
+        const sessionUser = await getSessionUser(req);
+        let user: { id: number; role: "leader" | "member" } | null = sessionUser
+          ? { id: sessionUser.id, role: sessionUser.role }
+          : null;
+        if (!user) {
+          if (await isBootstrapMode()) {
+            user = { id: 0, role: "leader" };
+          } else {
+            return Response.json(
+              { error: authMsg(lang, "loginRequired") },
+              { status: 401 },
+            );
+          }
+        }
+        const result = await runAction(Actions, body.action, body.args, lang, user);
         return Response.json(result ?? null);
       } catch (error) {
         return Response.json({ error: errorMessage(error, lang) }, { status: 400 });

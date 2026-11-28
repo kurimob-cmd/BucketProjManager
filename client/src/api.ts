@@ -60,3 +60,58 @@ export const api: ActionClient = new Proxy(
     },
   },
 ) as ActionClient;
+
+/* ---------------- auth (separate /auth endpoints) ---------------- */
+
+export interface AuthUser {
+  id: number;
+  name: string;
+  role: "leader" | "member";
+}
+
+export interface AuthMember {
+  id: number;
+  name: string;
+  role: "leader" | "member";
+  hasPassword: boolean;
+}
+
+async function authJson(res: Response): Promise<unknown> {
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message =
+      data != null &&
+      typeof data === "object" &&
+      "error" in data &&
+      typeof (data as { error: unknown }).error === "string"
+        ? (data as { error: string }).error
+        : `Request failed: ${res.status}`;
+    throw new Error(message);
+  }
+  return data;
+}
+
+export const authApi = {
+  /** Current session user, or null when not logged in. */
+  async me(): Promise<AuthUser | null> {
+    const res = await fetch(`./auth/me?lang=${readStoredLang()}`);
+    if (res.status === 401) return null;
+    return (await authJson(res)) as AuthUser;
+  },
+  /** Roster for the login screen (names and roles only, never hashes). */
+  async members(): Promise<AuthMember[]> {
+    const res = await fetch("./auth/members");
+    return (await authJson(res)) as AuthMember[];
+  },
+  async login(memberId: number, password: string): Promise<AuthUser> {
+    const res = await fetch("./auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ memberId, password, lang: readStoredLang() }),
+    });
+    return (await authJson(res)) as AuthUser;
+  },
+  async logout(): Promise<void> {
+    await fetch("./auth/logout", { method: "POST" });
+  },
+};

@@ -6,7 +6,12 @@
 // as 0.5-step values on the server.
 
 import { z } from "zod";
-import { defineAction, type ActionsModule, type Lang } from "./runtime";
+import {
+  defineAction,
+  type ActionContext,
+  type ActionsModule,
+  type Lang,
+} from "./runtime";
 import { asc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 
@@ -73,12 +78,68 @@ const ERR = {
     ja: "再申請できるのは否決された申請だけです",
     en: "Only a rejected request can be resubmitted",
   },
+  leaderOnly: {
+    ja: "この操作はリーダーのみ可能です",
+    en: "Only a leader can do this",
+  },
+  notSelf: {
+    ja: "自分自身の分だけが操作できます",
+    en: "You can only do this for yourself",
+  },
+  notAssignee: {
+    ja: "担当者本人だけが操作できます",
+    en: "Only the assignee can do this",
+  },
+  notRequester: {
+    ja: "申請者本人だけが操作できます",
+    en: "Only the requester can do this",
+  },
+  memberNotFound: { ja: "対象メンバーが見つかりません", en: "Target member not found" },
+  uncertainNotFound: {
+    ja: "対象の不確実作業が見つかりません",
+    en: "Target uncertain work item not found",
+  },
 } as const;
 
 type ErrKey = keyof typeof ERR;
 
 function emsg(lang: Lang, key: ErrKey): string {
   return ERR[key][lang];
+}
+
+/* ---------- authorization ----------
+ * index.ts guarantees a logged-in user (or the initial-setup virtual
+ * leader) before any action runs. Leaders may do everything; members
+ * are scoped to their own work. */
+function requireLeader(ctx: ActionContext): void {
+  if (ctx.user?.role !== "leader") {
+    throw new Error(emsg(ctx.lang, "leaderOnly"));
+  }
+}
+
+/** For memberId-carrying actions: members only for themselves. */
+function requireSelfOrLeader(ctx: ActionContext, memberId: number): void {
+  if (ctx.user?.role === "leader") return;
+  if (ctx.user?.id !== memberId) {
+    throw new Error(emsg(ctx.lang, "notSelf"));
+  }
+}
+
+/** Loads a task and, for members, requires that they are its assignee. */
+async function requireTaskScope(
+  ctx: ActionContext,
+  db: ReturnType<ActionContext["db"]>,
+  taskId: number,
+): Promise<void> {
+  if (ctx.user?.role === "leader") return;
+  const [task] = await db
+    .select({ assigneeId: schema.tasks.assigneeId })
+    .from(schema.tasks)
+    .where(eq(schema.tasks.id, taskId));
+  if (!task) throw new Error(emsg(ctx.lang, "taskNotFound"));
+  if (task.assigneeId !== ctx.user?.id) {
+    throw new Error(emsg(ctx.lang, "notAssignee"));
+  }
 }
 
 const projectShape = z.object({
@@ -90,6 +151,8 @@ const memberShape = z.object({
   id: z.number(),
   name: z.string(),
   role: z.enum(["leader", "member"]),
+  // The password hash itself is never exposed; only whether one is set.
+  hasPassword: z.boolean(),
   createdAt: z.string(),
 });
 const groupShape = z.object({
@@ -299,7 +362,13 @@ export const Actions = {
       ]);
       return {
         projects: projects.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
-        members: members.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        members: members.map((r) => ({
+          id: r.id,
+          name: r.name,
+          role: r.role,
+          hasPassword: r.passwordHash != null,
+          createdAt: r.createdAt.toISOString(),
+        })),
         groups: groups.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
         tasks: tasks.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
         dayBuckets,
@@ -327,6 +396,7 @@ export const Actions = {
     request: z.object({ name: z.string().trim().min(1).max(80) }),
     response: idResponse,
     async handler(ctx, args) {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .insert(schema.projects)
@@ -343,6 +413,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       const reqs = await db
         .select({ id: schema.approvalRequests.id })
@@ -378,6 +449,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .insert(schema.members)
@@ -394,6 +466,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       await db
         .update(schema.tasks)
@@ -404,7 +477,38 @@ export const Actions = {
         .set({ assigneeId: null })
         .where(eq(schema.uncertainWorks.assigneeId, args.id));
       await db.delete(schema.dayBuckets).where(eq(schema.dayBuckets.memberId, args.id));
+      // Deleting a person also ends their login sessions.
+      await db.delete(schema.sessions).where(eq(schema.sessions.memberId, args.id));
       await db.delete(schema.members).where(eq(schema.members.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  setMemberPassword: defineAction({
+    description:
+      "Sets or resets a member's login password (leader only; also how a member's first password and a forgotten password are issued). Only the Bun.password hash is stored.",
+    request: z.object({
+      memberId: z.number().int().positive(),
+      password: z
+        .string()
+        .min(6, "パスワードは6文字以上で入力してください")
+        .max(200),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
+      const db = ctx.db<typeof schema>();
+      const [member] = await db
+        .select({ id: schema.members.id })
+        .from(schema.members)
+        .where(eq(schema.members.id, args.memberId));
+      if (!member) throw new Error(emsg(ctx.lang, "memberNotFound"));
+      const passwordHash = await Bun.password.hash(args.password);
+      await db
+        .update(schema.members)
+        .set({ passwordHash })
+        .where(eq(schema.members.id, args.memberId));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -422,6 +526,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       if (args.predecessorId != null) {
         const groups = await db.select().from(schema.bucketGroups);
@@ -457,6 +562,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       const [before] = await db
         .select()
@@ -502,6 +608,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       await db.update(schema.tasks).set({ groupId: null }).where(eq(schema.tasks.groupId, args.id));
       await db
@@ -536,6 +643,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       if (args.predecessorId != null) {
         const tasks = await db.select().from(schema.tasks);
@@ -583,6 +691,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       const patch: Record<string, unknown> = {};
       if (args.title !== undefined) patch.title = args.title;
@@ -628,6 +737,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       await db
         .update(schema.tasks)
@@ -650,6 +760,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireSelfOrLeader(ctx, args.memberId);
       const db = ctx.db<typeof schema>();
       await db
         .update(schema.tasks)
@@ -674,6 +785,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireTaskScope(ctx, db, args.taskId);
       await db
         .update(schema.tasks)
         .set({ reEstimate: args.reEstimate })
@@ -689,6 +801,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireTaskScope(ctx, db, args.taskId);
       await db
         .update(schema.tasks)
         .set({ status: "pool", assigneeId: null, plannedDate: null })
@@ -708,6 +821,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireTaskScope(ctx, db, args.taskId);
       await db
         .update(schema.tasks)
         .set({ status: "done", actual: args.actual, completedDate: args.date })
@@ -730,6 +844,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      await requireTaskScope(ctx, db, args.taskId);
       const [orig] = await db
         .select()
         .from(schema.tasks)
@@ -767,6 +882,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireSelfOrLeader(ctx, args.memberId);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -802,6 +918,7 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .insert(schema.uncertainWorks)
@@ -830,6 +947,21 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      if (ctx.user?.role !== "leader") {
+        // Members may only update uncertain work assigned to themselves.
+        const [item] = await db
+          .select({ assigneeId: schema.uncertainWorks.assigneeId })
+          .from(schema.uncertainWorks)
+          .where(eq(schema.uncertainWorks.id, args.id));
+        if (!item) throw new Error(emsg(ctx.lang, "uncertainNotFound"));
+        if (item.assigneeId !== ctx.user?.id) {
+          throw new Error(emsg(ctx.lang, "notAssignee"));
+        }
+        // Reassigning the item is a leader operation.
+        if (args.assigneeId !== undefined && args.assigneeId !== item.assigneeId) {
+          throw new Error(emsg(ctx.lang, "notAssignee"));
+        }
+      }
       const patch: Record<string, unknown> = {};
       if (args.consumed !== undefined) patch.consumed = args.consumed;
       if (args.assigneeId !== undefined) patch.assigneeId = args.assigneeId;
@@ -847,6 +979,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       await db.delete(schema.uncertainWorks).where(eq(schema.uncertainWorks.id, args.id));
       ctx.invalidateQueries();
@@ -870,6 +1003,10 @@ export const Actions = {
     }),
     response: idResponse,
     async handler(ctx, args) {
+      // The applicant must be the logged-in user (leaders may file for anyone).
+      if (ctx.user?.role !== "leader" && args.requestedById !== ctx.user?.id) {
+        throw new Error(emsg(ctx.lang, "notRequester"));
+      }
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .insert(schema.approvalRequests)
@@ -908,6 +1045,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       const [req] = await db
         .select()
@@ -994,6 +1132,10 @@ export const Actions = {
         .from(schema.approvalRequests)
         .where(eq(schema.approvalRequests.id, args.id));
       if (!req) throw new Error(emsg(ctx.lang, "approvalNotFound"));
+      // Only the original requester may resubmit (leaders may for anyone).
+      if (ctx.user?.role !== "leader" && req.requestedById !== ctx.user?.id) {
+        throw new Error(emsg(ctx.lang, "notRequester"));
+      }
       if (req.status !== "rejected") {
         throw new Error(emsg(ctx.lang, "resubmitOnlyRejected"));
       }
@@ -1031,6 +1173,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()

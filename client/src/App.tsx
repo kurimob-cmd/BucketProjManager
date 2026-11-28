@@ -1,17 +1,18 @@
-// Bucket-based project management: shell with perspective switching
-// (leader view / member view), project selection and tab navigation.
-// Data starts empty; projects and people are registered from this screen.
+// Bucket-based project management: shell with password login. The
+// logged-in member IS the perspective — leaders get the leader
+// screens, members get their own bucket screen. While no member has a
+// password yet (initial setup), the server lets requests through and
+// the shell opens in leader mode so the first accounts and passwords
+// can be created.
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, authApi } from "./api";
 import { useLang } from "./i18n";
 import { computeAlerts, type State } from "./lib";
 import { AlertsBanner, Card, ErrText, FIELDS } from "./ui";
 import { ApprovalsView, CalendarView, GroupsView, LightningView, MembersView, ProjectView } from "./LeaderViews";
 import { MyBucketView } from "./MemberViews";
-
-type Perspective = { kind: "leader" } | { kind: "member"; memberId: number };
 
 // Standalone replacement for the SDK's SafeAreaTopScrim: a plain spacer
 // that reserves the device's top safe-area inset (zero on desktop).
@@ -147,11 +148,108 @@ function SetupPanel(props: { state: State }) {
   );
 }
 
+function LoginScreen() {
+  const { t } = useLang();
+  const qc = useQueryClient();
+  const membersQuery = useQuery({
+    queryKey: ["authMembers"],
+    queryFn: () => authApi.members(),
+    retry: false,
+  });
+  const [memberId, setMemberId] = useState<number | null>(null);
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const members = membersQuery.data ?? [];
+  const selected = members.find((m) => m.id === memberId) ?? members[0] ?? null;
+  const login = useMutation({
+    mutationFn: async () => await authApi.login(selected!.id, password),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["me"] });
+      qc.invalidateQueries({ queryKey: ["state"] });
+    },
+    onError: (e) => setErr(e.message),
+  });
+  return (
+    <div className="min-h-screen bg-[var(--bg)]">
+      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <main className="mx-auto max-w-3xl px-4 py-10">
+        <div className="flex justify-end">
+          <LangToggle />
+        </div>
+        <Card className="mt-6">
+          <h1 className="text-base font-bold text-[var(--text)]">{t("auth.loginTitle")}</h1>
+          <p className="mt-1 text-sm text-[var(--dim)]">{t("auth.loginIntro")}</p>
+          {membersQuery.isPending ? (
+            <p className="mt-4 text-sm text-[var(--dim)]">{t("app.loading")}</p>
+          ) : members.length === 0 ? (
+            <p className="mt-4 text-sm text-[var(--dim)]">{t("auth.noMembers")}</p>
+          ) : (
+            <div className="mt-4 space-y-3">
+              <label className="block">
+                <span className="text-xs text-[var(--dim)]">{t("auth.memberLabel")}</span>
+                <select
+                  aria-label={t("auth.memberLabel")}
+                  className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                  value={selected?.id ?? ""}
+                  onChange={(e) => {
+                    setMemberId(Number(e.target.value));
+                    setErr(null);
+                  }}
+                >
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {t("auth.currentUser", {
+                        name: m.name,
+                        role: t(m.role === "leader" ? "common.leader" : "common.member"),
+                      })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-xs text-[var(--dim)]">{t("auth.passwordLabel")}</span>
+                <input
+                  type="password"
+                  aria-label={t("auth.passwordLabel")}
+                  className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && selected?.hasPassword && password) {
+                      login.mutate();
+                    }
+                  }}
+                />
+              </label>
+              {selected && !selected.hasPassword ? (
+                <p className="text-sm text-[var(--danger)]">{t("auth.noPasswordNote")}</p>
+              ) : null}
+              <ErrText text={err} />
+              <button
+                type="button"
+                className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                disabled={!selected || !selected.hasPassword || !password || login.isPending}
+                onClick={() => login.mutate()}
+              >
+                {t("auth.loginButton")}
+              </button>
+            </div>
+          )}
+        </Card>
+      </main>
+    </div>
+  );
+}
+
 export function App() {
   const { t } = useLang();
   const qc = useQueryClient();
-  const stateQuery = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
-  const [perspective, setPerspective] = useState<Perspective>({ kind: "leader" });
+  const meQuery = useQuery({ queryKey: ["me"], queryFn: () => authApi.me(), retry: false });
+  const stateQuery = useQuery({
+    queryKey: ["state"],
+    queryFn: () => api.getState({}),
+    retry: false,
+  });
   const [projectId, setProjectId] = useState<number | null>(null);
   const [leaderTab, setLeaderTab] = useState<"groups" | "approvals" | "lightning" | "project" | "members" | "calendar">("groups");
   const [memberTab, setMemberTab] = useState<"bucket" | "status">("bucket");
@@ -189,8 +287,21 @@ export function App() {
     },
     onError: (e) => setHeaderErr(e.message),
   });
+  const logout = useMutation({
+    mutationFn: async () => await authApi.logout(),
+    onSuccess: () => {
+      qc.invalidateQueries();
+    },
+    onError: (e) => setHeaderErr(e.message),
+  });
 
-  if (stateQuery.isPending) {
+  const user = meQuery.data ?? null;
+  // Initial-setup mode: nobody has a password yet, so the server let
+  // getState through without a session; the shell opens as a leader.
+  const bootstrap = user == null && stateQuery.data != null;
+  const isLeader = bootstrap || user?.role === "leader";
+
+  if (meQuery.isPending || stateQuery.isPending) {
     return (
       <div className="min-h-screen bg-[var(--bg)]">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
@@ -202,6 +313,9 @@ export function App() {
         </main>
       </div>
     );
+  }
+  if (user == null && !bootstrap) {
+    return <LoginScreen />;
   }
   if (stateQuery.error || !state) {
     return (
@@ -219,10 +333,7 @@ export function App() {
     );
   }
 
-  const me =
-    perspective.kind === "member"
-      ? (state.members.find((m) => m.id === perspective.memberId) ?? null)
-      : null;
+  const me = user ? (state.members.find((m) => m.id === user.id) ?? null) : null;
   const pendingCount = state.approvals.filter((a) => a.status === "pending").length;
   const ready = state.projects.length > 0 && state.members.length > 0;
 
@@ -243,29 +354,23 @@ export function App() {
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className="mx-auto max-w-3xl px-4 pb-10">
         <div className="flex flex-wrap items-end gap-2 pt-4">
-          <label className="block">
-            <span className="text-xs text-[var(--dim)]">{t("app.viewAs")}</span>
-            <select
-              aria-label={t("app.viewAs")}
-              className="mt-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm font-bold text-[var(--text)]"
-              value={perspective.kind === "leader" ? "leader" : `member:${perspective.memberId}`}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "leader") setPerspective({ kind: "leader" });
-                else setPerspective({ kind: "member", memberId: Number(v.slice("member:".length)) });
-              }}
-            >
-              <option value="leader">{t("app.leaderView")}</option>
-              {state.members.map((m) => (
-                <option key={m.id} value={`member:${m.id}`}>
-                  {t("app.viewAsMember", {
-                    name: m.name,
-                    role: t(m.role === "leader" ? "common.leader" : "common.member"),
-                  })}
-                </option>
-              ))}
-            </select>
-          </label>
+          {user ? (
+            <div className="flex items-center gap-2 pb-1">
+              <span className="text-sm font-bold text-[var(--text)]">
+                {t("auth.currentUser", {
+                  name: user.name,
+                  role: t(user.role === "leader" ? "common.leader" : "common.member"),
+                })}
+              </span>
+              <button
+                type="button"
+                className="py-1.5 text-sm text-[var(--accent-ink)] underline"
+                onClick={() => logout.mutate()}
+              >
+                {t("auth.logoutButton")}
+              </button>
+            </div>
+          ) : null}
           {state.projects.length > 0 ? (
             <label className="block">
               <span className="text-xs text-[var(--dim)]">{t("common.projectLabel")}</span>
@@ -283,7 +388,7 @@ export function App() {
               </select>
             </label>
           ) : null}
-          {perspective.kind === "leader" ? (
+          {isLeader ? (
             <button
               type="button"
               className="py-1.5 text-sm text-[var(--accent-ink)] underline"
@@ -294,7 +399,7 @@ export function App() {
           ) : null}
           <LangToggle />
         </div>
-        {showProjectForm && perspective.kind === "leader" ? (
+        {showProjectForm && isLeader ? (
           <div className="mt-2 flex flex-wrap items-end gap-2">
             <label className="block">
               <span className="text-xs text-[var(--dim)]">{t("app.newProjectName")}</span>
@@ -326,10 +431,15 @@ export function App() {
           </div>
         ) : null}
         <ErrText text={headerErr} />
+        {bootstrap ? (
+          <p className="mt-3 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]">
+            {t("auth.setupModeNote")}
+          </p>
+        ) : null}
 
         {!ready ? <SetupPanel state={state} /> : null}
 
-        {ready && perspective.kind === "leader" ? (
+        {ready && isLeader ? (
           <>
             <nav aria-label={t("app.navLeader")} className="mt-4 flex flex-wrap gap-1">
               {leaderTabs.map((tab) => (
@@ -365,7 +475,7 @@ export function App() {
           </>
         ) : null}
 
-        {ready && perspective.kind === "member" && me ? (
+        {ready && !isLeader && me ? (
           <>
             <nav aria-label={t("app.navMember")} className="mt-4 flex flex-wrap gap-1">
               <button
@@ -401,9 +511,6 @@ export function App() {
           </>
         ) : null}
 
-        {ready && perspective.kind === "member" && !me ? (
-          <p className="mt-6 text-sm text-[var(--dim)]">{t("app.noMemberSelected")}</p>
-        ) : null}
       </main>
     </div>
   );

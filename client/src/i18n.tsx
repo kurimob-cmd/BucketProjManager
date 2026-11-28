@@ -140,9 +140,6 @@ const appJa = {
   "app.loading": "読み込み中…",
   "app.loadFailed": "読み込みに失敗しました：{msg}",
   "app.unknownError": "不明なエラー",
-  "app.viewAs": "視点",
-  "app.leaderView": "リーダー視点",
-  "app.viewAsMember": "{name}（{role}）として",
   "app.addProject": "＋プロジェクト",
   "app.newProjectName": "新しいプロジェクト名",
   "app.deleteSelectedProject": "選択中のプロジェクトを削除",
@@ -157,7 +154,6 @@ const appJa = {
   "app.navMember": "メンバー画面",
   "app.tabMyBucket": "マイバケット",
   "app.tabProjectStatus": "プロジェクト状況",
-  "app.noMemberSelected": "メンバーが選択されていません。視点から人を選んでください。",
 } as const;
 
 const appEn: Record<keyof typeof appJa, string> = {
@@ -173,9 +169,6 @@ const appEn: Record<keyof typeof appJa, string> = {
   "app.loading": "Loading…",
   "app.loadFailed": "Failed to load: {msg}",
   "app.unknownError": "Unknown error",
-  "app.viewAs": "View as",
-  "app.leaderView": "Leader view",
-  "app.viewAsMember": "{name} (as {role})",
   "app.addProject": "+ Project",
   "app.newProjectName": "New project name",
   "app.deleteSelectedProject": "Delete selected project",
@@ -190,7 +183,48 @@ const appEn: Record<keyof typeof appJa, string> = {
   "app.navMember": "Member screens",
   "app.tabMyBucket": "My Bucket",
   "app.tabProjectStatus": "Project Status",
-  "app.noMemberSelected": "No member selected. Choose a person from the view selector.",
+};
+
+/* ---------------- auth (login / passwords) ---------------- */
+
+const authJa = {
+  "auth.loginTitle": "ログイン",
+  "auth.loginIntro": "メンバーを選んでパスワードを入力してください。",
+  "auth.memberLabel": "メンバー",
+  "auth.passwordLabel": "パスワード",
+  "auth.loginButton": "ログイン",
+  "auth.logoutButton": "ログアウト",
+  "auth.currentUser": "{name}（{role}）",
+  "auth.noPasswordNote":
+    "このメンバーにはパスワードが設定されていません。リーダーにパスワードを設定してもらってください。",
+  "auth.noMembers": "メンバーが登録されていません。",
+  "auth.passwordSet": "パスワード設定済み",
+  "auth.passwordNotSet": "パスワード未設定",
+  "auth.newPasswordPlaceholder": "新しいパスワード（6文字以上）",
+  "auth.setPasswordButton": "パスワードを設定",
+  "auth.passwordSaved": "パスワードを設定しました。",
+  "auth.setupModeNote":
+    "初期設定モード：まだ誰にもパスワードが設定されていないため、ログインなしで表示しています。メンバー管理画面でリーダーのパスワードを設定すると、次回からログインが必要になります。",
+} as const;
+
+const authEn: Record<keyof typeof authJa, string> = {
+  "auth.loginTitle": "Log in",
+  "auth.loginIntro": "Choose your name and enter your password.",
+  "auth.memberLabel": "Member",
+  "auth.passwordLabel": "Password",
+  "auth.loginButton": "Log in",
+  "auth.logoutButton": "Log out",
+  "auth.currentUser": "{name} ({role})",
+  "auth.noPasswordNote":
+    "No password has been set for this member yet. Ask a leader to set one in Member Management.",
+  "auth.noMembers": "No members are registered yet.",
+  "auth.passwordSet": "Password set",
+  "auth.passwordNotSet": "No password set",
+  "auth.newPasswordPlaceholder": "New password (at least 6 characters)",
+  "auth.setPasswordButton": "Set password",
+  "auth.passwordSaved": "Password saved.",
+  "auth.setupModeNote":
+    "Setup mode: no one has a password yet, so you are in without logging in. Once a leader's password is set in Member Management, login will be required from then on.",
 };
 
 /* ---------------- shared UI (ui.tsx) ---------------- */
@@ -748,6 +782,7 @@ const calEn: Record<keyof typeof calJa, string> = {
 const ja = {
   ...commonJa,
   ...appJa,
+  ...authJa,
   ...uiJa,
   ...libJa,
   ...leaderJa,
@@ -760,6 +795,7 @@ export type MsgKey = keyof typeof ja;
 const en: Record<MsgKey, string> = {
   ...commonEn,
   ...appEn,
+  ...authEn,
   ...uiEn,
   ...libEn,
   ...leaderEn,
