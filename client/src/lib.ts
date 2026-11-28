@@ -262,8 +262,10 @@ export interface GanttRow {
   /** Progress 0..1, evaluated as of the reference date. */
   progress: number;
   /**
-   * Position of the progress point as a float day number:
-   * planStart + progress × (bar span in days). Null when there is no bar.
+   * Position of the progress point as a float day number, anchored at
+   * the reference date: on the reference line when on schedule, shifted
+   * left by the delay (or right by the lead) in days otherwise — never
+   * at the bar's start or end date itself. Null when there is no bar.
    */
   moment: number | null;
   status: ProgressStatus;
@@ -281,13 +283,45 @@ function judgeStatus(
   done: boolean,
 ): ProgressStatus {
   if (done) return "done";
-  if (planStart > refDate) return "future";
   // The reference line stands at the end of the reference day: everything
   // completed on or before that day counts as actual progress.
   const refEnd = dayNumber(refDate) + 1;
-  if (moment < refEnd - 1e-6) return "behind";
   if (moment > refEnd + 1e-6) return "ahead";
+  if (planStart > refDate) return "future";
+  if (moment < refEnd - 1e-6) return "behind";
   return "ontrack";
+}
+
+/**
+ * Position of a lightning-line point, anchored at the reference date.
+ * The point stands on the reference line (the end of the reference
+ * day) unless the work is behind or ahead of plan; then it shifts by
+ * the schedule variance in days — left when behind, right when ahead.
+ *
+ * - Unfinished work: variance = (planned progress position as of the
+ *   reference date) − (actual progress position). A row whose start
+ *   has not arrived yet has both positions at its start, so it stays
+ *   on the line; a row past its start with no progress is behind.
+ * - Finished work: variance = planned end − actual finish date, so
+ *   finishing late shifts left and finishing early shifts right.
+ */
+export function lightningMoment(opts: {
+  start: string;
+  end: string;
+  progress: number;
+  refDate: string;
+  finishedOn: string | null;
+}): number {
+  const startDay = dayNumber(opts.start);
+  const endDay = dayNumber(opts.end);
+  const span = endDay - startDay + 1;
+  const refEnd = dayNumber(opts.refDate) + 1;
+  if (opts.finishedOn != null) {
+    return refEnd - (dayNumber(opts.finishedOn) - endDay);
+  }
+  const plannedPos = Math.min(Math.max(refEnd, startDay), endDay + 1);
+  const actualPos = startDay + opts.progress * span;
+  return refEnd - (plannedPos - actualPos);
 }
 
 export interface TaskReadiness {
@@ -381,7 +415,13 @@ export function taskGanttRows(state: State, group: Group, refDate: string): Gant
     const closedAsOf =
       t.status === "closed" && t.completedDate != null && t.completedDate <= refDate;
     const progress = doneAsOf ? 1 : 0;
-    const moment = dayNumber(start) + progress;
+    const moment = lightningMoment({
+      start,
+      end: start,
+      progress,
+      refDate,
+      finishedOn: doneAsOf ? (t.completedDate ?? null) : null,
+    });
     const shortDate = (d: string | null | undefined) =>
       d ? d.slice(5).replace("-", "/") : "";
     const sub = [
@@ -552,8 +592,6 @@ export function packGanttRows(state: State, projectId: number, refDate: string):
       .filter((t) => t.status === "done" && t.completedDate != null && t.completedDate <= refDate)
       .reduce((s, t) => s + (t.preEstimate ?? 0), 0);
     const progress = g.frame > 0 ? Math.min(1, ev / g.frame) : 0;
-    const span = dayNumber(w.end) - dayNumber(w.start) + 1;
-    const moment = dayNumber(w.start) + progress * span;
     const doneAsOf =
       tasks.length > 0 &&
       tasks.every(
@@ -562,6 +600,17 @@ export function packGanttRows(state: State, projectId: number, refDate: string):
           t.completedDate != null &&
           t.completedDate <= refDate,
       );
+    const finishDates = tasks
+      .map((t) => t.completedDate)
+      .filter((d): d is string => d != null && d <= refDate)
+      .sort();
+    const moment = lightningMoment({
+      start: w.start,
+      end: w.end,
+      progress,
+      refDate,
+      finishedOn: doneAsOf ? (finishDates[finishDates.length - 1] ?? null) : null,
+    });
     return {
       key: `pack-${g.id}`,
       label: g.name,
