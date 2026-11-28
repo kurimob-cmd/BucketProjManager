@@ -9,6 +9,8 @@
 //   rejected with 401 (except during initial setup, while no member
 //   has a password yet — see auth.ts). Handler errors are returned as
 //   {error: message} with status 400.
+// - GET /export and POST /import handle data backup & restore
+//   (see data-transfer.ts). Both require a logged-in leader.
 // - Everything else is served from client/dist (the built client),
 //   with an SPA fallback to index.html.
 //
@@ -18,6 +20,7 @@
 import path from "node:path";
 import { Actions } from "./actions";
 import { authMsg, getSessionUser, handleAuthRequest, isBootstrapMode } from "./auth";
+import { handleDataTransferRequest } from "./data-transfer";
 import { errorMessage, runAction } from "./runtime";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -51,6 +54,9 @@ const server = Bun.serve({
     const url = new URL(req.url);
     if (url.pathname.startsWith("/auth/")) {
       return handleAuthRequest(req);
+    }
+    if (url.pathname === "/export" || url.pathname === "/import") {
+      return handleDataTransferRequest(req);
     }
     if (url.pathname === "/actions") {
       if (req.method !== "POST") {

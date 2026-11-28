@@ -1,10 +1,10 @@
 // Leader views: group management, approvals, lightning lines, project EVM,
 // member management. ProjectView is also used read-only by members.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import { MONTH_NAMES_EN, WEEKDAY_NAMES, getLang, t as i18nT, useLang } from "./i18n";
+import { MONTH_NAMES_EN, WEEKDAY_NAMES, getLang, readStoredLang, t as i18nT, useLang } from "./i18n";
 import {
 approvalStatusLabels,
 difficultyLabels,
@@ -1156,9 +1156,108 @@ export function LightningView(props: { state: State; projectId: number }) {
   );
 }
 
+/* ---------------- Data export / import (leader only) ---------------- */
+
+function DataTransferCard() {
+  const { t } = useLang();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+
+  const handleFile = async (file: File) => {
+    setErr(null);
+    setDone(false);
+    const text = await file.text();
+    if (!window.confirm(t("leader.dataImportConfirm"))) return;
+    setBusy(true);
+    try {
+      // Send the parsed document with the UI language attached so the
+      // server can localize its error messages; unparseable files go
+      // as-is and are rejected by the server.
+      let body = text;
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (parsed != null && typeof parsed === "object" && !Array.isArray(parsed)) {
+          body = JSON.stringify({
+            ...(parsed as Record<string, unknown>),
+            lang: readStoredLang(),
+          });
+        }
+      } catch {
+        // keep the raw body
+      }
+      const res = await fetch("./import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        const message =
+          data != null &&
+          typeof data === "object" &&
+          "error" in data &&
+          typeof (data as { error: unknown }).error === "string"
+            ? (data as { error: string }).error
+            : `Request failed: ${res.status}`;
+        throw new Error(message);
+      }
+      // The import wiped all sessions, including this one: say so and
+      // reload into the login (or initial-setup) screen.
+      setDone(true);
+      window.setTimeout(() => window.location.reload(), 1500);
+    } catch (e) {
+      setErr(t("leader.dataImportFailed", { msg: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <p className="text-sm text-[var(--dim)]">{t("leader.dataExportNote")}</p>
+      <div className="mt-2">
+        <a
+          href="./export"
+          className="inline-block rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)]"
+        >
+          {t("leader.dataExportButton")}
+        </a>
+      </div>
+      <p className="mt-4 text-sm text-[var(--dim)]">{t("leader.dataImportNote")}</p>
+      <div className="mt-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void handleFile(file);
+          }}
+        />
+        <button
+          type="button"
+          className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)] disabled:opacity-50"
+          disabled={busy}
+          onClick={() => fileRef.current?.click()}
+        >
+          {t("leader.dataImportButton")}
+        </button>
+      </div>
+      {done ? (
+        <p className="mt-2 text-sm text-[var(--ok)]">{t("leader.dataImportDone")}</p>
+      ) : null}
+      <ErrText text={err} />
+    </Card>
+  );
+}
+
 /* ---------------- Project (EVM) ---------------- */
 
-export function ProjectView(props: { state: State; projectId: number }) {
+export function ProjectView(props: { state: State; projectId: number; showDataTransfer?: boolean }) {
   const { t } = useLang();
   const [refDate, setRefDate] = useState(todayStr());
   const groups = orderPacksByChain(
@@ -1258,6 +1357,11 @@ export function ProjectView(props: { state: State; projectId: number }) {
           </>
         )}
       </Section>
+      {props.showDataTransfer ? (
+        <Section title={t("leader.dataSection")}>
+          <DataTransferCard />
+        </Section>
+      ) : null}
     </div>
   );
 }

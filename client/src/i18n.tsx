@@ -468,6 +468,17 @@ const leaderJa = {
   "leader.projectLightningNote":
     "行＝パック、帯＝計画期間（配置日〜期日。先行パックがある場合はその完了予定の翌勤務日から）。帯の中の色＝基準日時点のEV進捗（完了タスクの事前見積もり合計 ÷ 枠）。進捗点を結んだ折れ線が稲妻線で、基準線より左に膨らむパックは遅延、右に出るパックは先行です。パックの中身が落ちてきても計画の基準は枠のままです。",
   "leader.packProgress": "パックの進捗",
+  "leader.dataSection": "データの書き出し・読み込み",
+  "leader.dataExportNote":
+    "全データを JSON ファイルとして書き出します（バックアップ用）。パスワードとセッションは含まれません。",
+  "leader.dataExportButton": "書き出す",
+  "leader.dataImportNote":
+    "書き出した JSON ファイルを読み込むと、現在のデータはすべて置き換わります。パスワードは復元されないため、読み込み後にリーダーが再設定してください。",
+  "leader.dataImportButton": "ファイルを選んで読み込む",
+  "leader.dataImportConfirm":
+    "現在のデータはすべて置き換わります。パスワードは復元されません。読み込みを実行しますか？",
+  "leader.dataImportDone": "読み込みました。再度ログインしてください。",
+  "leader.dataImportFailed": "読み込みに失敗しました：{msg}",
   "leader.packChain": "パックの鎖：",
   "leader.evFramePct": "EV {ev} ／ 枠 {frame}（{pct}%）",
   "leader.overdueFrag": "・超過",
@@ -582,6 +593,17 @@ const leaderEn: Record<keyof typeof leaderJa, string> = {
   "leader.projectLightningNote":
     "Rows are packs; bars are planned periods (placement date to due date; with a predecessor pack, from the next working day after its planned completion). The fill is EV progress as of the reference date (sum of initial estimates of completed tasks ÷ frame). The zigzag joining the progress points is the progress line: packs bulging left of the reference line are behind, packs sticking out to the right are ahead. The plan baseline stays the frame even after the pack's contents are broken down.",
   "leader.packProgress": "Pack progress",
+  "leader.dataSection": "Export & import data",
+  "leader.dataExportNote":
+    "Download all data as a JSON file (for backup). Passwords and sessions are not included.",
+  "leader.dataExportButton": "Export",
+  "leader.dataImportNote":
+    "Importing an exported JSON file replaces all current data. Passwords are not restored, so a leader must set them again after the import.",
+  "leader.dataImportButton": "Choose a file and import",
+  "leader.dataImportConfirm":
+    "All current data will be replaced. Passwords will not be restored. Do you want to run the import?",
+  "leader.dataImportDone": "Import complete. Please log in again.",
+  "leader.dataImportFailed": "Import failed: {msg}",
   "leader.packChain": "Pack chain:",
   "leader.evFramePct": "EV {ev} / Frame {frame} ({pct}%)",
   "leader.overdueFrag": " · Overdue",

@@ -468,7 +468,11 @@ export function App() {
               <LightningView state={state} projectId={selectedProjectId} />
             ) : null}
             {leaderTab === "project" && selectedProjectId != null ? (
-              <ProjectView state={state} projectId={selectedProjectId} />
+              <ProjectView
+                state={state}
+                projectId={selectedProjectId}
+                showDataTransfer={user?.role === "leader"}
+              />
             ) : null}
             {leaderTab === "members" ? <MembersView state={state} /> : null}
             {leaderTab === "calendar" ? <CalendarView state={state} /> : null}

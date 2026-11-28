@@ -1,5 +1,7 @@
 # BucketProjManager
 
+[![CI](https://github.com/kurimob-cmd/BucketProjManager/actions/workflows/ci.yml/badge.svg)](https://github.com/kurimob-cmd/BucketProjManager/actions/workflows/ci.yml)
+
 バケット式プロジェクト管理ツールのプロトタイプ。
 
 1日 = 1バケット（6時間。事務作業の時間をあらかじめ差し引いた前提）として作業を管理する、チーム向けのプロジェクト管理ツールです。すべての見積もり・実績は 0.5 バケット刻みで記録します。
@@ -67,11 +69,17 @@ bun run seed:demo -- --force   # 既存データを全削除してから投入
 - セッションはサーバー側で管理され、ブラウザには httpOnly Cookie（`bpm_session`、SameSite=Lax、有効期間7日）だけが置かれます。
 - パスワードや Cookie は暗号化されない通信では守られません。**本番運用では必ず HTTPS の背後で動かしてください。**
 
+## データの書き出し・読み込み
+
+リーダーは「プロジェクト」画面の「データの書き出し・読み込み」から、全データを JSON ファイルに書き出せます（バックアップ用）。書き出しにはパスワード（ハッシュ）とセッションは含まれません。
+
+書き出したファイルは同じ画面から読み込めます。読み込みは現在のデータをすべて置き換える全置換で、読み込みを実行した本人のセッションも無効になります。パスワードは書き出しに含まれていないため、復元後は全メンバーがパスワード未設定の状態に戻ります（初期設定モードが開くので、リーダーがメンバー管理画面で再設定してください）。
+
 ## 技術構成
 
 - クライアント: TypeScript / React 19 / Tailwind CSS 4 / Recharts（Bun.build + bun-plugin-tailwind でバンドル）
 - サーバー・DB: Bun（Bun.serve）/ Drizzle ORM / SQLite（bun:sqlite）
-- クライアントとサーバー間の通信は `POST /actions` の JSON RPC（アクション名 + 引数を zod で検証）。ログインまわりは `/auth/*` の専用エンドポイント
+- クライアントとサーバー間の通信は `POST /actions` の JSON RPC（アクション名 + 引数を zod で検証）。ログインまわりは `/auth/*`、データの書き出し・読み込みは `/export`・`/import` の専用エンドポイント
 
 ## 状態
 
