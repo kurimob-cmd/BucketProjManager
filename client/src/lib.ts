@@ -224,14 +224,14 @@ export interface Evm {
 }
 
 /**
- * EVM in bucket units for one project. Uncertain work (LOE) is excluded
- * by construction — it lives in a separate table.
+ * EVM in bucket units over one task list — the single definition behind
+ * projectEvm / groupEvm, so every roll-up agrees. Uncertain work (LOE)
+ * is excluded by construction — it lives in a separate table.
  * BAC = sum of pre-estimates. PV = pre-estimates of tasks whose planned
  * day has arrived. EV = pre-estimates of done tasks (0/100 rule).
  * AC = actuals of done + closed tasks.
  */
-export function projectEvm(tasks: Task[], projectId: number, today: string): Evm {
-  const mine = tasks.filter((t) => t.projectId === projectId);
+function evmOfTasks(mine: Task[], today: string): Evm {
   const bac = mine.reduce((s, t) => s + (t.preEstimate ?? 0), 0);
   const pv = mine
     .filter((t) => t.plannedDate != null && t.plannedDate <= today)
@@ -251,6 +251,34 @@ export function projectEvm(tasks: Task[], projectId: number, today: string): Evm
     cpi: ac > 0 ? ev / ac : null,
     taskCount: mine.length,
     doneCount: mine.filter((t) => t.status === "done").length,
+  };
+}
+
+/** EVM in bucket units for one project. */
+export function projectEvm(tasks: Task[], projectId: number, today: string): Evm {
+  return evmOfTasks(tasks.filter((t) => t.projectId === projectId), today);
+}
+
+/** EVM of a single pack, with exactly the same definitions as projectEvm. */
+export function groupEvm(tasks: Task[], groupId: number, today: string): Evm {
+  return evmOfTasks(tasks.filter((t) => t.groupId === groupId), today);
+}
+
+/** Sums EVM parts; SPI/CPI are re-derived from the summed PV/EV/AC. */
+export function sumEvm(parts: Evm[]): Evm {
+  const bac = parts.reduce((s, e) => s + e.bac, 0);
+  const pv = parts.reduce((s, e) => s + e.pv, 0);
+  const ev = parts.reduce((s, e) => s + e.ev, 0);
+  const ac = parts.reduce((s, e) => s + e.ac, 0);
+  return {
+    bac,
+    pv,
+    ev,
+    ac,
+    spi: pv > 0 ? ev / pv : null,
+    cpi: ac > 0 ? ev / ac : null,
+    taskCount: parts.reduce((s, e) => s + e.taskCount, 0),
+    doneCount: parts.reduce((s, e) => s + e.doneCount, 0),
   };
 }
 
@@ -661,6 +689,132 @@ export function packGanttRows(state: State, projectId: number, refDate: string):
       status: judgeStatus(moment, w.start, refDate, doneAsOf),
     };
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Pack categories. A category is a plain label on a pack (e.g.        */
+/* 詳細設計書): it carries no frame, due date or gate semantics. It    */
+/* exists so a project with dozens of same-kind packs can be read as   */
+/* a whole — grouped on the pack screen and rolled up in EVM.          */
+/* ------------------------------------------------------------------ */
+
+export interface PackCategorySection {
+  /** Null = the uncategorized packs, always the final section. */
+  category: string | null;
+  groups: Group[];
+}
+
+/**
+ * Buckets packs (already in display order) into one section per
+ * category, ordered by first appearance; packs inside a section keep
+ * the incoming order, and uncategorized packs form the last section.
+ */
+export function groupPacksByCategory(groups: Group[]): PackCategorySection[] {
+  const sections: PackCategorySection[] = [];
+  const byCategory = new Map<string, PackCategorySection>();
+  let uncategorized: PackCategorySection | null = null;
+  for (const g of groups) {
+    if (g.category == null) {
+      if (!uncategorized) {
+        uncategorized = { category: null, groups: [] };
+        sections.push(uncategorized);
+      }
+      uncategorized.groups.push(g);
+    } else {
+      let section = byCategory.get(g.category);
+      if (!section) {
+        section = { category: g.category, groups: [] };
+        byCategory.set(g.category, section);
+        sections.push(section);
+      }
+      section.groups.push(g);
+    }
+  }
+  if (uncategorized) {
+    sections.splice(sections.indexOf(uncategorized), 1);
+    sections.push(uncategorized);
+  }
+  return sections;
+}
+
+/** Per-pack lightning status (judgeStatus via packGanttRows), keyed by pack id. */
+export function packStatusById(
+  state: State,
+  projectId: number,
+  refDate: string,
+): Map<number, ProgressStatus> {
+  const map = new Map<number, ProgressStatus>();
+  for (const row of packGanttRows(state, projectId, refDate)) {
+    map.set(Number(row.key.replace(/^pack-/, "")), row.status);
+  }
+  return map;
+}
+
+export interface PackCategorySummary {
+  packCount: number;
+  /** Packs whose lightning status is "done". */
+  doneCount: number;
+  /** Packs started but not done (behind packs included). */
+  inProgressCount: number;
+  /** Packs whose lightning status is "behind" (a subset of in-progress). */
+  behindCount: number;
+  /** Sum of the packs' frames. */
+  frameSum: number;
+  /** Sum of the packs' EVM (per-pack groupEvm values added up). */
+  evm: Evm;
+  /** ΣEV / ΣBAC × 100, rounded; 0 when ΣBAC is 0. */
+  progressPct: number;
+}
+
+/** Aggregates one category section: statuses from packGanttRows, money from groupEvm. */
+export function summarizePackCategory(
+  state: State,
+  groups: Group[],
+  statusById: Map<number, ProgressStatus>,
+  today: string,
+): PackCategorySummary {
+  let doneCount = 0;
+  let inProgressCount = 0;
+  let behindCount = 0;
+  for (const g of groups) {
+    const status = statusById.get(g.id);
+    if (status === "done") {
+      doneCount += 1;
+    } else if (status === "behind") {
+      behindCount += 1;
+      inProgressCount += 1;
+    } else if (status === "ahead" || status === "ontrack") {
+      inProgressCount += 1;
+    }
+  }
+  const evm = sumEvm(groups.map((g) => groupEvm(state.tasks, g.id, today)));
+  return {
+    packCount: groups.length,
+    doneCount,
+    inProgressCount,
+    behindCount,
+    frameSum: groups.reduce((s, g) => s + g.frame, 0),
+    evm,
+    progressPct: evm.bac > 0 ? Math.round((evm.ev / evm.bac) * 100) : 0,
+  };
+}
+
+export interface CategoryEvm {
+  /** Null = uncategorized packs. */
+  category: string | null;
+  evm: Evm;
+}
+
+/**
+ * Per-category EVM for one project: each row sums the per-pack EVM
+ * (groupEvm) of the packs in that category, in category-section order.
+ */
+export function categoryEvms(state: State, projectId: number, today: string): CategoryEvm[] {
+  const groups = orderPacksByChain(state.groups.filter((g) => g.projectId === projectId));
+  return groupPacksByCategory(groups).map((section) => ({
+    category: section.category,
+    evm: sumEvm(section.groups.map((g) => groupEvm(state.tasks, g.id, today))),
+  }));
 }
 
 export interface Alert {
