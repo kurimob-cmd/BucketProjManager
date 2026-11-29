@@ -114,4 +114,13 @@ export const authApi = {
   async logout(): Promise<void> {
     await fetch("./auth/logout", { method: "POST" });
   },
+  /** Changes the logged-in member's own password (current session survives). */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    const res = await fetch("./auth/change-password", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ currentPassword, newPassword, lang: readStoredLang() }),
+    });
+    await authJson(res);
+  },
 };
