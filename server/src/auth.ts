@@ -7,7 +7,8 @@
 //   an unguessable random token, delivered to the browser as the
 //   httpOnly cookie `bpm_session` (SameSite=Lax, Path=/, 7 days).
 // - Endpoints: GET /auth/members (login-screen roster, no hashes),
-//   POST /auth/login, POST /auth/logout, GET /auth/me.
+//   POST /auth/login, POST /auth/logout, GET /auth/me,
+//   POST /auth/change-password (own password; other sessions revoked).
 //
 // Bootstrap: while NO member has a password set yet, the app cannot be
 // logged into at all, so index.ts lets /actions through without a
@@ -15,7 +16,7 @@
 // the initial-setup mode; it closes permanently once any password is
 // set.
 
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "./db";
 import type { Lang } from "./runtime";
 import * as schema from "./schema";
@@ -31,6 +32,14 @@ const AUTH_ERR = {
     en: "No password has been set for this member",
   },
   invalidCredentials: { ja: "パスワードが違います", en: "Incorrect password" },
+  wrongCurrentPassword: {
+    ja: "現在のパスワードが違います",
+    en: "Current password is incorrect",
+  },
+  passwordTooShort: {
+    ja: "パスワードは6文字以上で入力してください",
+    en: "Password must be at least 6 characters",
+  },
   invalidRequest: { ja: "リクエストが不正です", en: "Invalid request" },
 } as const;
 
@@ -184,6 +193,57 @@ export async function handleAuthRequest(req: Request): Promise<Response> {
       { ok: true },
       { headers: { "set-cookie": clearedCookieHeader() } },
     );
+  }
+
+  if (path === "/auth/change-password" && req.method === "POST") {
+    let body: { currentPassword?: unknown; newPassword?: unknown; lang?: unknown };
+    try {
+      body = (await req.json()) as typeof body;
+    } catch {
+      return Response.json({ error: authMsg("ja", "invalidRequest") }, { status: 400 });
+    }
+    const lang = langOf(body?.lang);
+    const user = await getSessionUser(req);
+    if (!user) {
+      return Response.json({ error: authMsg(lang, "loginRequired") }, { status: 401 });
+    }
+    const currentPassword = body?.currentPassword;
+    const newPassword = body?.newPassword;
+    if (typeof currentPassword !== "string" || typeof newPassword !== "string") {
+      return Response.json({ error: authMsg(lang, "invalidRequest") }, { status: 400 });
+    }
+    const [member] = await db
+      .select()
+      .from(schema.members)
+      .where(eq(schema.members.id, user.id));
+    if (!member) {
+      return Response.json({ error: authMsg(lang, "memberNotFound") }, { status: 401 });
+    }
+    if (member.passwordHash == null) {
+      return Response.json({ error: authMsg(lang, "passwordNotSet") }, { status: 400 });
+    }
+    const ok = await Bun.password.verify(currentPassword, member.passwordHash);
+    if (!ok) {
+      return Response.json({ error: authMsg(lang, "wrongCurrentPassword") }, { status: 401 });
+    }
+    if (newPassword.length < 6) {
+      return Response.json({ error: authMsg(lang, "passwordTooShort") }, { status: 400 });
+    }
+    const passwordHash = await Bun.password.hash(newPassword);
+    await db
+      .update(schema.members)
+      .set({ passwordHash })
+      .where(eq(schema.members.id, member.id));
+    // Revoke the member's other sessions; the current one stays valid.
+    const token = readCookie(req, SESSION_COOKIE);
+    await db
+      .delete(schema.sessions)
+      .where(
+        token
+          ? and(eq(schema.sessions.memberId, member.id), ne(schema.sessions.id, token))
+          : eq(schema.sessions.memberId, member.id),
+      );
+    return Response.json({ ok: true });
   }
 
   if (path === "/auth/me" && req.method === "GET") {
