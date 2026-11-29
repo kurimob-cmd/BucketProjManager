@@ -1,0 +1,108 @@
+# BucketProjManager
+
+[![CI](https://github.com/kurimob-cmd/BucketProjManager/actions/workflows/ci.yml/badge.svg)](https://github.com/kurimob-cmd/BucketProjManager/actions/workflows/ci.yml)
+
+[日本語](README.md) | English
+
+A prototype of the bucket-style project management tool.
+
+A team project management tool where work is managed in units of 1 day = 1 bucket (6 hours, with administrative time subtracted in advance). All estimates and actuals are recorded in 0.5-bucket steps.
+
+## How it works
+
+- **Tasks**: Split to at most 1 bucket each. Three values are recorded and compared: the pre-estimate (by the leader), the re-estimate just before starting (by the member), and the actual. Work volume and difficulty are kept as separate fields from the bucket estimate.
+- **Packs**: Containers organized by deliverable. The leader first sets a total-bucket "frame" and a due date; the tasks inside are broken down jointly by the leader and members. If the sum of the contents exceeds the frame, it is shown as a signal. Packs can also have predecessor relations (one starts after another finishes). Frame changes are kept as history. A pack can also carry an optional "category" (e.g. Detailed Design Documents): the pack screen groups packs by category with summaries, and the project screen aggregates EVM by category (the category itself has no frame, due date, or gate semantics).
+- **Uncertain work**: Not estimated; budget-capped instead (maximum 3 buckets). It is kept out of the EVM progress calculation (LOE) and only its budget consumption is tracked.
+- **Pull-based operation**: The leader prepares tasks in a pool, and members pull them into their own "1 bucket per day" container and proceed autonomously. Each person has a single bucket shared across all projects. A task that does not finish is closed for that day, and the remainder is cut as a new linked follow-up task.
+- **No pack restriction on pulling**: Members can pull any task regardless of pack. Early starts are normal work, not exceptions, so the pullable range is not restricted per pack. Pulling is reversible (a task can be returned to the pool), who pulled what and when is recorded, and a day's container can hold at most 1 bucket — the constraint is concentrated there. Adding new work, on the other hand, is guarded by approval.
+- **Approval workflow**: Adding a new task requires leader approval. Request and decision comments and their history are kept, and a rejected request can be revised and resubmitted.
+- **EVM**: BAC / PV / EV / AC / SPI / CPI are computed in bucket units. EV counts the pre-estimates of completed tasks under the 0/100 rule (100% when done, 0 until then).
+- **Lightning line**: A Gantt-style progress line shown at two levels: per pack and for the whole project. Against a chosen reference date, you can see what is ahead and what is behind.
+- **Alerts instead of retrospectives**: There are no regular retrospectives; alerts flag only items whose deviation *trend* keeps growing.
+- **How numbers are shown**: Project status (pack progress, EVM, lightning lines) is visible to all members. An individual's estimation accuracy is visible only to that person and the leaders, intended for spotting future leader candidates rather than negative evaluation (no ranking display).
+- **Display language**: The toggle at the top of the screen switches between Japanese and English (the choice is stored in the browser). Server error messages are also returned in the selected language.
+
+## Screens
+
+- Leader: Pack management / Approvals / Lightning line / Week view (how full everyone's week is) / Project management (including EVM) / Members / Calendar
+- Member: Bucket management (with a week strip for pulling into any day of the current week; pulling from the pool, re-estimating, entering actuals) + read-only project status
+
+## Screenshots
+
+The app with the sample data loaded (`bun run seed:demo`).
+
+### Project management: EVM and the lightning line
+
+<img src="docs/screenshots/project.png" width="800" alt="Project management screen, showing EVM (BAC 31.5 / SPI 0.82 / CPI 0.90) and the project-wide lightning line">
+
+### Pack management: pre-estimate, re-estimate, and actual side by side
+
+<img src="docs/screenshots/packs.png" width="800" alt="Pack management screen. Each task shows its pre-estimate, re-estimate, and actual">
+
+### Member's bucket management: today's bucket and pulling from the pool
+
+<img src="docs/screenshots/member.png" width="800" alt="Member's bucket management screen, showing today's bucket, the uncertain-work budget, and the list for pulling from the pool">
+
+## Getting started
+
+Bun is required.
+
+```sh
+bun install
+bun run build   # build the client into client/dist
+bun run start   # serves at http://localhost:3000
+```
+
+With Docker:
+
+```sh
+docker compose up --build   # serves at http://localhost:3000
+```
+
+Data is stored in a SQLite file (default: `./data/app.db`, changeable via the `DATABASE_PATH` environment variable). The port can be changed with the `PORT` environment variable (default: 3000). Migrations under `drizzle/` are applied automatically at startup.
+
+## Sample data
+
+A tool for loading sample data into an empty database is included. Use it to see how each screen looks and behaves right after starting.
+
+```sh
+bun run seed:demo
+```
+
+It loads a fictional project, "EC Site Renewal" (4 packs linked by predecessor relations, 4 members, 36 tasks, 1 uncertain work item). Completed, in-progress, and pooled tasks are mixed in, so EVM (SPI 0.82 / CPI 0.90), the lightning line, and trend alerts are all populated. Dates are generated relative to the day you run it, so it always looks like a project in flight.
+
+If the database already contains a project, the seed aborts to prevent accidental loading. Add `--force` only when you want to delete all existing data and load fresh.
+
+```sh
+bun run seed:demo -- --force   # delete all existing data, then load
+```
+
+## Authentication
+
+Login is password authentication tied to members (people). No email addresses or external identity providers.
+
+- On the login screen you pick a member and enter a password. The logged-in person is the viewpoint of the app: leaders get the leader screens, members get their own bucket screen (you cannot see other people's buckets).
+- Passwords are stored hashed, never in plain text. **Initial passwords are set by the leader for each member on the Members screen** (the same operation sets and resets. If someone forgets their password, the leader resets it).
+- After logging in, you can change your own password from "Change password" in the header (your current password is required. Leader resets remain available too).
+- Only while no member has a password yet, the app opens without login in an initial-setup mode (so you can create the first project, members, and passwords). As soon as one member has a password, that window closes.
+- In the sample data (`bun run seed:demo`), every member's password is **demo**.
+- Sessions are managed on the server; the browser only holds an httpOnly cookie (`bpm_session`, SameSite=Lax, 7-day lifetime).
+- Passwords and cookies are not protected over unencrypted connections. **In production, always run it behind HTTPS.**
+
+## Data export / import
+
+From "Export / import data" on the Project screen, the leader can export all data to a JSON file (for backup). The export contains neither passwords (hashes) nor sessions.
+
+The exported file can be imported on the same screen. Import replaces all current data, and the session of the person who ran the import is also invalidated. Because passwords are not in the export, after a restore every member is back to having no password set (initial-setup mode opens, so the leader can set them again on the Members screen).
+
+## Tech stack
+
+- Client: TypeScript / React 19 / Tailwind CSS 4 / Recharts (bundled with Bun.build + bun-plugin-tailwind)
+- Server & DB: Bun (Bun.serve) / Drizzle ORM / SQLite (bun:sqlite)
+- Client–server communication is JSON RPC over `POST /actions` (action name + arguments validated with zod). Login uses `/auth/*`, and data export/import use the dedicated `/export` and `/import` endpoints.
+
+## Status
+
+This is a prototype built while discussing the design. Its purpose is to validate the method itself (buckets, packs, two-stage estimation, pull-based operation, EVM in bucket units). This is the standalone edition, which builds and runs on its own in a typical environment.
+
+Licensed under the MIT License (see `LICENSE`).
