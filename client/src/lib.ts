@@ -800,7 +800,7 @@ export function summarizePackCategory(
 }
 
 export interface CategoryEvm {
-  /** Null = uncategorized packs. */
+  /** Null = uncategorized: packs without a category, plus tasks in no pack. */
   category: string | null;
   evm: Evm;
 }
@@ -811,10 +811,22 @@ export interface CategoryEvm {
  */
 export function categoryEvms(state: State, projectId: number, today: string): CategoryEvm[] {
   const groups = orderPacksByChain(state.groups.filter((g) => g.projectId === projectId));
-  return groupPacksByCategory(groups).map((section) => ({
+  const sections = groupPacksByCategory(groups).map((section) => ({
     category: section.category,
     evm: sumEvm(section.groups.map((g) => groupEvm(state.tasks, g.id, today))),
   }));
+  // Tasks that belong to no pack are folded into the uncategorized row, so
+  // the by-category totals reconcile exactly with the project EVM.
+  const packless = evmOfTasks(
+    state.tasks.filter((t) => t.projectId === projectId && t.groupId == null),
+    today,
+  );
+  if (packless.bac !== 0 || packless.pv !== 0 || packless.ev !== 0 || packless.ac !== 0) {
+    const unc = sections.find((s) => s.category === null);
+    if (unc) unc.evm = sumEvm([unc.evm, packless]);
+    else sections.push({ category: null, evm: packless });
+  }
+  return sections;
 }
 
 export interface Alert {
