@@ -11,7 +11,7 @@ import { api, authApi } from "./api";
 import { useLang } from "./i18n";
 import { computeAlerts, type State } from "./lib";
 import { AlertsBanner, Card, ErrText, FIELDS } from "./ui";
-import { ApprovalsView, CalendarView, GroupsView, LightningView, MembersView, ProjectView } from "./LeaderViews";
+import { ApprovalsView, CalendarView, GroupsView, LightningView, MembersView, ProjectView, WeekView } from "./LeaderViews";
 import { MyBucketView } from "./MemberViews";
 
 // Standalone replacement for the SDK's SafeAreaTopScrim: a plain spacer
@@ -251,7 +251,7 @@ export function App() {
     retry: false,
   });
   const [projectId, setProjectId] = useState<number | null>(null);
-  const [leaderTab, setLeaderTab] = useState<"groups" | "approvals" | "lightning" | "project" | "members" | "calendar">("groups");
+  const [leaderTab, setLeaderTab] = useState<"groups" | "approvals" | "lightning" | "week" | "project" | "members" | "calendar">("groups");
   const [memberTab, setMemberTab] = useState<"bucket" | "status">("bucket");
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
@@ -344,6 +344,7 @@ export function App() {
       label: pendingCount > 0 ? t("app.tabApprovalsCount", { n: pendingCount }) : t("app.tabApprovals"),
     },
     { key: "lightning", label: t("app.tabLightning") },
+    { key: "week", label: t("app.tabWeek") },
     { key: "project", label: t("app.tabProject") },
     { key: "members", label: t("app.tabMembers") },
     { key: "calendar", label: t("app.tabCalendar") },
@@ -457,7 +458,7 @@ export function App() {
                 </button>
               ))}
             </nav>
-            {leaderTab !== "members" && leaderTab !== "approvals" && leaderTab !== "calendar" ? (
+            {leaderTab !== "members" && leaderTab !== "approvals" && leaderTab !== "calendar" && leaderTab !== "week" ? (
               <AlertsBanner alerts={alerts} />
             ) : null}
             {leaderTab === "groups" && selectedProjectId != null ? (
@@ -467,6 +468,7 @@ export function App() {
             {leaderTab === "lightning" && selectedProjectId != null ? (
               <LightningView state={state} projectId={selectedProjectId} />
             ) : null}
+            {leaderTab === "week" ? <WeekView state={state} /> : null}
             {leaderTab === "project" && selectedProjectId != null ? (
               <ProjectView
                 state={state}
