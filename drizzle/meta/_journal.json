@@ -50,6 +50,13 @@
       "when": 1795837647820,
       "tag": "0007_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795920000000,
+      "tag": "0008_pack_category",
+      "breakpoints": true
     }
   ]
 }
