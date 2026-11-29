@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/kurimob-cmd/BucketProjManager/actions/workflows/ci.yml/badge.svg)](https://github.com/kurimob-cmd/BucketProjManager/actions/workflows/ci.yml)
 
+日本語 | [English](README.en.md)
+
 バケット式プロジェクト管理ツールのプロトタイプ。
 
 1日 = 1バケット（6時間。事務作業の時間をあらかじめ差し引いた前提）として作業を管理する、チーム向けのプロジェクト管理ツールです。すべての見積もり・実績は 0.5 バケット刻みで記録します。
