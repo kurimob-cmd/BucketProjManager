@@ -241,6 +241,82 @@ function LoginScreen() {
   );
 }
 
+function ChangePasswordPanel(props: { onDone: () => void; onCancel: () => void }) {
+  const { t } = useLang();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const change = useMutation({
+    mutationFn: async () => await authApi.changePassword(current, next),
+    onSuccess: () => {
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+      setErr(null);
+      props.onDone();
+    },
+    onError: (e) => setErr(e.message),
+  });
+  const submit = () => {
+    if (next.length < 6) {
+      setErr(t("auth.passwordTooShort"));
+      return;
+    }
+    if (next !== confirm) {
+      setErr(t("auth.passwordMismatch"));
+      return;
+    }
+    setErr(null);
+    change.mutate();
+  };
+  const fields: Array<{ label: string; value: string; set: (v: string) => void }> = [
+    { label: t("auth.currentPasswordLabel"), value: current, set: setCurrent },
+    { label: t("auth.newPasswordLabel"), value: next, set: setNext },
+    { label: t("auth.confirmPasswordLabel"), value: confirm, set: setConfirm },
+  ];
+  return (
+    <Card className="mt-3">
+      <h2 className="text-base font-bold text-[var(--text)]">{t("auth.changePasswordButton")}</h2>
+      <div className="mt-3 max-w-sm space-y-3">
+        {fields.map((f) => (
+          <label key={f.label} className="block">
+            <span className="text-xs text-[var(--dim)]">{f.label}</span>
+            <input
+              type="password"
+              aria-label={f.label}
+              className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+              value={f.value}
+              onChange={(e) => f.set(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && current && next && confirm) submit();
+              }}
+            />
+          </label>
+        ))}
+      </div>
+      <ErrText text={err} />
+      <div className="mt-3 flex items-center gap-2">
+        <button
+          type="button"
+          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          disabled={!current || !next || !confirm || change.isPending}
+          onClick={submit}
+        >
+          {t("auth.changePasswordButton")}
+        </button>
+        <button
+          type="button"
+          className="px-2 py-2 text-sm text-[var(--dim)] underline"
+          onClick={props.onCancel}
+        >
+          {t("common.cancel")}
+        </button>
+      </div>
+    </Card>
+  );
+}
+
 export function App() {
   const { t } = useLang();
   const qc = useQueryClient();
@@ -254,6 +330,8 @@ export function App() {
   const [leaderTab, setLeaderTab] = useState<"groups" | "approvals" | "lightning" | "week" | "project" | "members" | "calendar">("groups");
   const [memberTab, setMemberTab] = useState<"bucket" | "status">("bucket");
   const [showProjectForm, setShowProjectForm] = useState(false);
+  const [showPwForm, setShowPwForm] = useState(false);
+  const [pwMsg, setPwMsg] = useState<string | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
   const [headerErr, setHeaderErr] = useState<string | null>(null);
 
@@ -370,6 +448,16 @@ export function App() {
               >
                 {t("auth.logoutButton")}
               </button>
+              <button
+                type="button"
+                className="py-1.5 text-sm text-[var(--accent-ink)] underline"
+                onClick={() => {
+                  setShowPwForm((v) => !v);
+                  setPwMsg(null);
+                }}
+              >
+                {t("auth.changePasswordButton")}
+              </button>
             </div>
           ) : null}
           {state.projects.length > 0 ? (
@@ -400,6 +488,16 @@ export function App() {
           ) : null}
           <LangToggle />
         </div>
+        {user && showPwForm ? (
+          <ChangePasswordPanel
+            onDone={() => {
+              setShowPwForm(false);
+              setPwMsg(t("auth.passwordChanged"));
+            }}
+            onCancel={() => setShowPwForm(false)}
+          />
+        ) : null}
+        {pwMsg ? <p className="mt-2 text-sm text-[var(--accent-ink)]">{pwMsg}</p> : null}
         {showProjectForm && isLeader ? (
           <div className="mt-2 flex flex-wrap items-end gap-2">
             <label className="block">
