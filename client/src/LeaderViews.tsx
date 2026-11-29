@@ -7,6 +7,8 @@ import { api } from "./api";
 import { MONTH_NAMES_EN, WEEKDAY_NAMES, getLang, readStoredLang, t as i18nT, useLang } from "./i18n";
 import {
 approvalStatusLabels,
+capacityFor,
+dayUsed,
 difficultyLabels,
 statusLabels,
 volumeLabels,
@@ -24,6 +26,9 @@ taskDependents,
 dayKindLabels,
 dayKind,
 isWorkingDay,
+shiftDate,
+weekDates,
+weekdayShort,
 taskGanttRows, todayStr,
 type Approval,
 type Group,
@@ -1812,6 +1817,168 @@ export function CalendarView(props: { state: State }) {
           </Card>
         </Section>
       ) : null}
+    </div>
+  );
+}
+
+/* ---------------- Week view (cross-project, read-only) ---------------- */
+
+/**
+ * One row per member × the 7 days of the anchor week. A member's
+ * bucket is shared across projects, so this view is not tied to the
+ * selected project. Cells show filled / capacity per day; the right
+ * column totals each member's week and the bottom row totals each day.
+ */
+export function WeekView(props: { state: State }) {
+  const { t } = useLang();
+  const [anchor, setAnchor] = useState(todayStr());
+  const dates = weekDates(anchor);
+  const today = todayStr();
+  const members = props.state.members;
+  const dayTotals = dates.map((d) =>
+    members.reduce((s, m) => s + dayUsed(props.state, m.id, d), 0),
+  );
+  const weekTotal = dayTotals.reduce((s, n) => s + n, 0);
+  const cellBase = "border border-[var(--border)] px-2 py-1.5 text-center";
+  const headBase = "border border-[var(--border)] bg-[var(--surface-alt)] px-2 py-1.5";
+  return (
+    <div>
+      <Section
+        title={t("leader.weekTitle")}
+        right={
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label={t("leader.weekPrev")}
+              className="rounded-md border border-[var(--border)] px-2 py-1 text-sm text-[var(--text)]"
+              onClick={() => setAnchor(shiftDate(anchor, -7))}
+            >
+              ←
+            </button>
+            <input
+              aria-label={t("leader.weekDate")}
+              type="date"
+              className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
+              value={anchor}
+              onChange={(e) => {
+                if (e.target.value) setAnchor(e.target.value);
+              }}
+            />
+            <button
+              type="button"
+              aria-label={t("leader.weekNext")}
+              className="rounded-md border border-[var(--border)] px-2 py-1 text-sm text-[var(--text)]"
+              onClick={() => setAnchor(shiftDate(anchor, 7))}
+            >
+              →
+            </button>
+          </div>
+        }
+      >
+        <Card>
+          <p className="text-xs text-[var(--dim)]">{t("leader.weekNote")}</p>
+          {members.length === 0 ? (
+            <p className="mt-3 text-sm text-[var(--dim)]">{t("leader.weekEmpty")}</p>
+          ) : (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[560px] border-collapse text-sm">
+                <thead>
+                  <tr>
+                    <th className={`${headBase} text-left`}>{t("leader.weekMember")}</th>
+                    {dates.map((d) => {
+                      const nonWorking = !isWorkingDay(props.state.calendarDays, d);
+                      const isToday = d === today;
+                      return (
+                        <th
+                          key={d}
+                          className={`${headBase} text-center ${nonWorking ? "text-[var(--dim)]" : "text-[var(--text)]"}`}
+                          style={
+                            isToday
+                              ? { boxShadow: "inset 0 -3px 0 var(--accent)" }
+                              : undefined
+                          }
+                        >
+                          <span className="block text-xs">
+                            {weekdayShort(d)}
+                            {isToday ? <span className="text-[var(--accent-ink)]"> ●</span> : null}
+                          </span>
+                          <span className="num block">
+                            {Number(d.slice(5, 7))}/{Number(d.slice(8))}
+                          </span>
+                        </th>
+                      );
+                    })}
+                    <th className={`${headBase} text-center`}>{t("leader.weekTotal")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {members.map((m) => {
+                    const rowTotal = dates.reduce(
+                      (s, d) => s + dayUsed(props.state, m.id, d),
+                      0,
+                    );
+                    return (
+                      <tr key={m.id}>
+                        <th className="border border-[var(--border)] px-2 py-1.5 text-left font-bold text-[var(--text)]">
+                          {m.name}
+                        </th>
+                        {dates.map((d) => {
+                          const u = dayUsed(props.state, m.id, d);
+                          const cap = capacityFor(props.state, m.id, d);
+                          const nonWorking = !isWorkingDay(props.state.calendarDays, d);
+                          const isToday = d === today;
+                          return (
+                            <td
+                              key={d}
+                              className={`${cellBase} ${
+                                u > cap
+                                  ? "font-bold text-[var(--danger)]"
+                                  : cap === 0
+                                    ? "text-[var(--dim)]"
+                                    : u > 0
+                                      ? "font-bold text-[var(--text)]"
+                                      : "text-[var(--text)]"
+                              } ${nonWorking ? "bg-[var(--surface-alt)]" : ""}`}
+                              style={
+                                isToday
+                                  ? {
+                                      backgroundColor:
+                                        "color-mix(in srgb, var(--accent) 10%, var(--surface))",
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <span className="num">
+                                {fmtB(u)}/{fmtB(cap)}
+                              </span>
+                            </td>
+                          );
+                        })}
+                        <td className={`${cellBase} font-bold text-[var(--text)]`}>
+                          <span className="num">{fmtB(rowTotal)}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th className={`${headBase} text-left`}>{t("leader.weekTotal")}</th>
+                    {dayTotals.map((n, i) => (
+                      <td key={dates[i]} className={`${cellBase} font-bold text-[var(--text)]`}>
+                        <span className="num">{fmtB(n)}</span>
+                      </td>
+                    ))}
+                    <td className={`${cellBase} font-bold text-[var(--text)]`}>
+                      <span className="num">{fmtB(weekTotal)}</span>
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </Card>
+      </Section>
     </div>
   );
 }
