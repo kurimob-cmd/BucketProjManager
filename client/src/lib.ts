@@ -168,6 +168,41 @@ export function capacityFor(state: State, memberId: number, date: string): numbe
   return row ? row.capacity : 1;
 }
 
+/**
+ * How much of a member's bucket is filled on a date: the member's tasks
+ * planned for that day, counted at actual ?? re-estimate ?? pre-estimate.
+ */
+export function dayUsed(state: State, memberId: number, date: string): number {
+  return state.tasks
+    .filter((t) => t.assigneeId === memberId && t.plannedDate === date)
+    .reduce((s, t) => s + (t.actual ?? t.reEstimate ?? t.preEstimate ?? 0), 0);
+}
+
+/* ---------------- Weeks (Monday start) ---------------- */
+
+export const WEEKDAY_SHORT: Record<Lang, string[]> = {
+  ja: ["月", "火", "水", "木", "金", "土", "日"],
+  en: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+};
+
+/** Short weekday name (Monday-first tables) for a date, in the UI language. */
+export function weekdayShort(date: string): string {
+  const dow = new Date(`${date}T00:00:00`).getDay(); // 0 = Sunday
+  return WEEKDAY_SHORT[getLang()][(dow + 6) % 7] ?? "";
+}
+
+/** Monday of the week containing the date (weeks start on Monday). */
+export function weekStartOf(date: string): string {
+  const dow = new Date(`${date}T00:00:00`).getDay(); // 0 = Sunday
+  return shiftDate(date, -((dow + 6) % 7));
+}
+
+/** The 7 dates (Mon..Sun) of the week containing the date. */
+export function weekDates(date: string): string[] {
+  const start = weekStartOf(date);
+  return Array.from({ length: 7 }, (_, i) => shiftDate(start, i));
+}
+
 /** Tasks that still count toward a group's frame (closed ones handed their remainder to a follow-up). */
 export function groupLiveTasks(tasks: Task[], groupId: number): Task[] {
   return tasks.filter((t) => t.groupId === groupId && t.status !== "closed");
