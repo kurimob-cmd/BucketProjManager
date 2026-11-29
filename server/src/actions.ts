@@ -31,6 +31,16 @@ const dateStr = z
 const volumeEnum = z.enum(["small", "medium", "large"]);
 const difficultyEnum = z.enum(["low", "medium", "high"]);
 
+// Pack category label: free text, trimmed; empty means "no category".
+const categoryStr = z.string().trim().max(50).nullable().optional();
+
+/** Normalizes a category argument: whitespace-only becomes null. */
+function normalizeCategory(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
 // User-facing business error messages, localized by the language the
 // client sends with each request (ctx.lang). Internal invariant errors
 // ("insert returned no rows" etc.) stay English-only developer text.
@@ -159,6 +169,7 @@ const groupShape = z.object({
   id: z.number(),
   projectId: z.number(),
   name: z.string(),
+  category: z.string().nullable(),
   frame: z.number(),
   dueDate: z.string().nullable(),
   predecessorId: z.number().nullable(),
@@ -516,10 +527,11 @@ export const Actions = {
 
   createGroup: defineAction({
     description:
-      "Creates a bucket group (deliverable container) with the leader's frame, due date and optional predecessor pack (finish-to-start).",
+      "Creates a bucket group (deliverable container) with the leader's frame, due date, an optional category label and an optional predecessor pack (finish-to-start).",
     request: z.object({
       projectId: z.number().int().positive(),
       name: z.string().trim().min(1).max(80),
+      category: categoryStr,
       frame: halfStep(0.5, 100),
       dueDate: dateStr.nullable().optional(),
       predecessorId: z.number().int().positive().nullable().optional(),
@@ -537,6 +549,7 @@ export const Actions = {
         .values({
           projectId: args.projectId,
           name: args.name,
+          category: normalizeCategory(args.category),
           frame: args.frame,
           dueDate: args.dueDate ?? null,
           predecessorId: args.predecessorId ?? null,
@@ -550,10 +563,11 @@ export const Actions = {
 
   updateGroup: defineAction({
     description:
-      "Edits a bucket group's name, frame, due date or predecessor pack (validated against cycles). When the frame changes, the change is appended to the pack's frame-change history with the changer and an optional reason comment.",
+      "Edits a bucket group's name, category, frame, due date or predecessor pack (validated against cycles). When the frame changes, the change is appended to the pack's frame-change history with the changer and an optional reason comment.",
     request: z.object({
       id: z.number().int().positive(),
       name: z.string().trim().min(1).max(80).optional(),
+      category: categoryStr,
       frame: halfStep(0.5, 100).optional(),
       dueDate: dateStr.nullable().optional(),
       predecessorId: z.number().int().positive().nullable().optional(),
@@ -571,11 +585,13 @@ export const Actions = {
       if (!before) throw new Error(emsg(ctx.lang, "packNotFound"));
       const patch: Partial<{
         name: string;
+        category: string | null;
         frame: number;
         dueDate: string | null;
         predecessorId: number | null;
       }> = {};
       if (args.name !== undefined) patch.name = args.name;
+      if (args.category !== undefined) patch.category = normalizeCategory(args.category);
       if (args.frame !== undefined) patch.frame = args.frame;
       if (args.dueDate !== undefined) patch.dueDate = args.dueDate;
       if (args.predecessorId !== undefined) {
