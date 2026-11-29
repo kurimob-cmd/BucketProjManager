@@ -147,6 +147,7 @@ const appJa = {
   "app.tabApprovals": "承認",
   "app.tabApprovalsCount": "承認（{n}）",
   "app.tabLightning": "稲妻線",
+  "app.tabWeek": "週ビュー",
   "app.tabProject": "プロジェクト",
   "app.tabMembers": "メンバー",
   "app.tabCalendar": "カレンダー",
@@ -176,6 +177,7 @@ const appEn: Record<keyof typeof appJa, string> = {
   "app.tabApprovals": "Approvals",
   "app.tabApprovalsCount": "Approvals ({n})",
   "app.tabLightning": "Progress Line",
+  "app.tabWeek": "Week",
   "app.tabProject": "Project",
   "app.tabMembers": "Members",
   "app.tabCalendar": "Calendar",
@@ -496,6 +498,15 @@ const leaderJa = {
   "leader.breakdownAvg": "／実績÷再見積もり平均 {avg}",
   "leader.taskHistory": "担当タスク履歴",
   "leader.noAssignedTasks": "担当タスクはまだありません。",
+  "leader.weekTitle": "週ビュー",
+  "leader.weekNote":
+    "各メンバーのバケットは全プロジェクト共通です。数字は「詰めた量／容量」で、太字は使用あり、赤字は容量超過です。",
+  "leader.weekPrev": "前週",
+  "leader.weekNext": "翌週",
+  "leader.weekDate": "対象日",
+  "leader.weekMember": "メンバー",
+  "leader.weekTotal": "合計",
+  "leader.weekEmpty": "メンバーがまだいません。",
 } as const;
 
 const leaderEn: Record<keyof typeof leaderJa, string> = {
@@ -621,6 +632,15 @@ const leaderEn: Record<keyof typeof leaderJa, string> = {
   "leader.breakdownAvg": " / avg actual ÷ re-estimate {avg}",
   "leader.taskHistory": "Assigned task history",
   "leader.noAssignedTasks": "No assigned tasks yet.",
+  "leader.weekTitle": "Week View",
+  "leader.weekNote":
+    "Each member's bucket is shared across all projects. Numbers are filled / capacity; bold means in use, red means over capacity.",
+  "leader.weekPrev": "Previous week",
+  "leader.weekNext": "Next week",
+  "leader.weekDate": "Date",
+  "leader.weekMember": "Member",
+  "leader.weekTotal": "Total",
+  "leader.weekEmpty": "No members yet.",
 };
 
 /* ---------------- member views ---------------- */
@@ -653,6 +673,9 @@ const memberJa = {
   "member.prevDay": "前日",
   "member.targetDate": "対象日",
   "member.nextDay": "翌日",
+  "member.prevWeek": "前週",
+  "member.nextWeek": "翌週",
+  "member.weekDayAria": "{date}：詰めた量 {used} ／ 容量 {capacity}",
   "member.capacityLabel": "この日の容量（例外日は変更可）",
   "member.capacityAria": "容量",
   "member.filledLine": "詰めた量 {used} ／ 容量 {capacity}",
@@ -712,6 +735,9 @@ const memberEn: Record<keyof typeof memberJa, string> = {
   "member.prevDay": "Previous day",
   "member.targetDate": "Date",
   "member.nextDay": "Next day",
+  "member.prevWeek": "Previous week",
+  "member.nextWeek": "Next week",
+  "member.weekDayAria": "{date}: filled {used} / capacity {capacity}",
   "member.capacityLabel": "Capacity for this day (can be changed for exception days)",
   "member.capacityAria": "Capacity",
   "member.filledLine": "Filled {used} / Capacity {capacity}",
