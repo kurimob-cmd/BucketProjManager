@@ -8,20 +8,25 @@ import { MONTH_NAMES_EN, WEEKDAY_NAMES, getLang, readStoredLang, t as i18nT, use
 import {
 approvalStatusLabels,
 capacityFor,
+categoryEvms,
 dayUsed,
 difficultyLabels,
 statusLabels,
 volumeLabels,
 fmtB,
+fmtRatio,
 fmtDateTime,
 frameChangesOf,
 groupFrameSum,
+groupPacksByCategory,
 memberBreakdown,
 orderPacksByChain,
 orderTasksByChain,
 packDependents,
 packGanttRows,
 packReadiness,
+packStatusById,
+summarizePackCategory,
 taskDependents,
 dayKindLabels,
 dayKind,
@@ -339,6 +344,7 @@ function GroupCard(props: { state: State; group: Group }) {
   const [editing, setEditing] = useState(false);
   const [editTaskId, setEditTaskId] = useState<number | null>(null);
   const [name, setName] = useState(g.name);
+  const [category, setCategory] = useState(g.category ?? "");
   const [frame, setFrame] = useState(String(g.frame));
   const [due, setDue] = useState(g.dueDate ?? "");
   const [pred, setPred] = useState(g.predecessorId != null ? String(g.predecessorId) : "");
@@ -363,11 +369,19 @@ function GroupCard(props: { state: State; group: Group }) {
   const predOptions = props.state.groups.filter(
     (x) => x.projectId === g.projectId && x.id !== g.id && !dependents.has(x.id),
   );
+  const categoryOptions = [
+    ...new Set(
+      props.state.groups
+        .filter((x) => x.projectId === g.projectId && x.category != null)
+        .map((x) => x.category as string),
+    ),
+  ];
   const save = useMutation({
     mutationFn: async () =>
       await api.updateGroup({
         id: g.id,
         name: name.trim(),
+        category: category.trim() === "" ? null : category.trim(),
         frame: Number(frame),
         dueDate: due === "" ? null : due,
         predecessorId: pred === "" ? null : Number(pred),
@@ -498,6 +512,23 @@ function GroupCard(props: { state: State; group: Group }) {
               onChange={setFrame}
               options={[0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9, 10]}
             />
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">{tr("leader.categoryLabel")}</span>
+              <input
+                {...FIELDS.updateGroup.category}
+                aria-label={tr("leader.category")}
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder={tr("leader.categoryPh")}
+                list={`pack-category-options-${g.id}`}
+              />
+              <datalist id={`pack-category-options-${g.id}`}>
+                {categoryOptions.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
             <label className="block">
               <span className="text-xs text-[var(--dim)]">{tr("common.dueDate")}</span>
               <input
@@ -698,6 +729,7 @@ export function GroupsView(props: { state: State; projectId: number }) {
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const [gName, setGName] = useState("");
+  const [gCategory, setGCategory] = useState("");
   const [gFrame, setGFrame] = useState("3");
   const [gDue, setGDue] = useState("");
   const [gPred, setGPred] = useState("");
@@ -707,6 +739,12 @@ export function GroupsView(props: { state: State; projectId: number }) {
   const groups = orderPacksByChain(
     props.state.groups.filter((g) => g.projectId === props.projectId),
   );
+  const categorySuggestions = [
+    ...new Set(groups.map((g) => g.category).filter((c): c is string => c != null)),
+  ];
+  const hasCategories = groups.some((g) => g.category != null);
+  const categorySections = hasCategories ? groupPacksByCategory(groups) : [];
+  const packStatus = packStatusById(props.state, props.projectId, todayStr());
   const poolTasks = orderTasksByChain(
     props.state.tasks.filter((t) => t.projectId === props.projectId && t.groupId == null),
   );
@@ -716,6 +754,7 @@ export function GroupsView(props: { state: State; projectId: number }) {
       await api.createGroup({
         projectId: props.projectId,
         name: gName.trim(),
+        category: gCategory.trim() === "" ? null : gCategory.trim(),
         frame: Number(gFrame),
         dueDate: gDue === "" ? null : gDue,
         predecessorId: gPred === "" ? null : Number(gPred),
@@ -723,6 +762,7 @@ export function GroupsView(props: { state: State; projectId: number }) {
     onSuccess: () => {
       refresh();
       setGName("");
+      setGCategory("");
       setGPred("");
     },
     onError: (e) => setErr(e.message),
@@ -789,6 +829,23 @@ export function GroupsView(props: { state: State; projectId: number }) {
                 ))}
               </select>
             </label>
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">{tr("leader.categoryLabel")}</span>
+              <input
+                {...FIELDS.createGroup.category}
+                aria-label={tr("leader.category")}
+                className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={gCategory}
+                onChange={(e) => setGCategory(e.target.value)}
+                placeholder={tr("leader.categoryPh")}
+                list="pack-category-options-new"
+              />
+              <datalist id="pack-category-options-new">
+                {categorySuggestions.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
           </div>
           <ErrText text={err} />
           <button
@@ -806,9 +863,44 @@ export function GroupsView(props: { state: State; projectId: number }) {
             {tr("leader.createPack")}
           </button>
         </Card>
-        {groups.map((g) => (
-          <GroupCard key={g.id} state={props.state} group={g} />
-        ))}
+        {hasCategories
+          ? categorySections.map((section) => {
+              const summary = summarizePackCategory(
+                props.state,
+                section.groups,
+                packStatus,
+                todayStr(),
+              );
+              return (
+                <div key={section.category ?? "__uncategorized__"}>
+                  <div className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                    <h3 className="text-base font-bold text-[var(--text)]">
+                      {section.category ?? tr("leader.uncategorized")}
+                    </h3>
+                    <span className="text-sm text-[var(--dim)]">
+                      {tr("leader.categorySummary", {
+                        count: summary.packCount,
+                        done: summary.doneCount,
+                        active: summary.inProgressCount,
+                        behind: summary.behindCount,
+                      })}
+                    </span>
+                    <span className="num text-sm text-[var(--dim)]">
+                      {tr("leader.categoryFrameProgress", {
+                        frame: fmtB(summary.frameSum),
+                        pct: summary.progressPct,
+                        ev: fmtB(summary.evm.ev),
+                        bac: fmtB(summary.evm.bac),
+                      })}
+                    </span>
+                  </div>
+                  {section.groups.map((g) => (
+                    <GroupCard key={g.id} state={props.state} group={g} />
+                  ))}
+                </div>
+              );
+            })
+          : groups.map((g) => <GroupCard key={g.id} state={props.state} group={g} />)}
         {groups.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--dim)]">{tr("leader.noPacksYet")}</p>
         ) : null}
@@ -1262,6 +1354,55 @@ function DataTransferCard() {
 
 /* ---------------- Project (EVM) ---------------- */
 
+/** Per-category EVM roll-up: sums the per-pack EVM of each category's packs. Renders nothing while no pack in the project carries a category. */
+function CategoryEvmTable(props: { state: State; projectId: number }) {
+  const { t } = useLang();
+  const hasCategory = props.state.groups.some(
+    (g) => g.projectId === props.projectId && g.category != null,
+  );
+  if (!hasCategory) return null;
+  const rows = categoryEvms(props.state, props.projectId, todayStr());
+  const headBase =
+    "border border-[var(--border)] bg-[var(--surface-alt)] px-2 py-1.5 text-center text-xs text-[var(--dim)]";
+  const cellBase =
+    "num border border-[var(--border)] px-2 py-1.5 text-center text-sm text-[var(--text)]";
+  return (
+    <div className="mt-4">
+      <h3 className="text-sm font-bold text-[var(--text)]">{t("leader.evmByCategory")}</h3>
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full border-collapse" style={{ minWidth: 560 }}>
+          <thead>
+            <tr>
+              <th className={`${headBase} text-left`}>{t("leader.category")}</th>
+              <th className={headBase}>{t("ui.evmBac")}</th>
+              <th className={headBase}>{t("ui.evmPv")}</th>
+              <th className={headBase}>{t("ui.evmEv")}</th>
+              <th className={headBase}>{t("ui.evmAc")}</th>
+              <th className={headBase}>{t("ui.evmSpi")}</th>
+              <th className={headBase}>{t("ui.evmCpi")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.category ?? "__uncategorized__"}>
+                <th className="border border-[var(--border)] px-2 py-1.5 text-left text-sm font-bold text-[var(--text)]">
+                  {r.category ?? t("leader.uncategorized")}
+                </th>
+                <td className={cellBase}>{fmtB(r.evm.bac)}</td>
+                <td className={cellBase}>{fmtB(r.evm.pv)}</td>
+                <td className={cellBase}>{fmtB(r.evm.ev)}</td>
+                <td className={cellBase}>{fmtB(r.evm.ac)}</td>
+                <td className={cellBase}>{fmtRatio(r.evm.spi)}</td>
+                <td className={cellBase}>{fmtRatio(r.evm.cpi)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export function ProjectView(props: { state: State; projectId: number; showDataTransfer?: boolean }) {
   const { t } = useLang();
   const [refDate, setRefDate] = useState(todayStr());
@@ -1274,6 +1415,7 @@ export function ProjectView(props: { state: State; projectId: number; showDataTr
     <div>
       <Section title={t("leader.evmSection")}>
         <EvmPanel state={props.state} projectId={props.projectId} />
+        <CategoryEvmTable state={props.state} projectId={props.projectId} />
       </Section>
       <Section title={t("leader.lightningProject")}>
         <Card>
