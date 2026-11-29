@@ -56,6 +56,10 @@ export const bucketGroups = sqliteTable("bucket_groups", {
     .notNull()
     .references(() => projects.id),
   name: text("name").notNull(),
+  // Optional free-text category (e.g. 詳細設計書): packs of a kind can be
+  // grouped on the pack screen and rolled up in per-category EVM. The
+  // category itself carries no frame, due date or gate semantics.
+  category: text("category"),
   // The leader's rough frame: total buckets this deliverable should fit in.
   frame: real("frame").notNull(),
   // Due dates live on groups only, never on tasks. "YYYY-MM-DD" or null.
