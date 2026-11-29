@@ -10,11 +10,14 @@ approvalStatusLabels,
 dayKindLabels,
 capacityFor,
 dayKind,
+dayUsed,
 fmtB,
 isWorkingDay,
 orderTasksByChain,
 shiftDate,
 todayStr,
+weekDates,
+weekdayShort,
 type Approval,
 type Member,
 type State,
@@ -370,10 +373,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
   const myTasks = props.state.tasks
     .filter((t) => t.assigneeId === props.me.id && t.plannedDate === date)
     .sort((a, b) => a.id - b.id);
-  const used = myTasks.reduce(
-    (s, t) => s + (t.actual ?? t.reEstimate ?? t.preEstimate ?? 0),
-    0,
-  );
+  const used = dayUsed(props.state, props.me.id, date);
   const fillPct = capacity > 0 ? Math.min(100, Math.round((used / capacity) * 100)) : 0;
   const pool = orderTasksByChain(props.state.tasks.filter((t) => t.status === "pool"));
   const myUncertain = props.state.uncertainWorks.filter(
@@ -469,6 +469,83 @@ export function MyBucketView(props: { state: State; me: Member }) {
           </div>
         }
       >
+        <div className="mb-2 flex items-stretch gap-1">
+          <button
+            type="button"
+            aria-label={t("member.prevWeek")}
+            className="rounded-md border border-[var(--border)] px-1.5 text-sm text-[var(--text)]"
+            onClick={() => setDate(shiftDate(date, -7))}
+          >
+            ←
+          </button>
+          <div className="grid flex-1 grid-cols-7 gap-1">
+            {weekDates(date).map((d) => {
+              const u = dayUsed(props.state, props.me.id, d);
+              const cap = capacityFor(props.state, props.me.id, d);
+              const pct = cap > 0 ? Math.min(100, Math.round((u / cap) * 100)) : 0;
+              const nonWorking = !isWorkingDay(props.state.calendarDays, d);
+              const selected = d === date;
+              const isToday = d === todayStr();
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  aria-label={t("member.weekDayAria", {
+                    date: d,
+                    used: fmtB(u),
+                    capacity: fmtB(cap),
+                  })}
+                  aria-pressed={selected}
+                  className={`rounded-md border px-0.5 py-1 text-center ${
+                    selected
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                      : nonWorking
+                        ? "border-transparent bg-[var(--surface-alt)] text-[var(--dim)]"
+                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+                  }`}
+                  onClick={() => setDate(d)}
+                >
+                  <span className="block text-[10px] leading-tight">
+                    {weekdayShort(d)}
+                    {isToday ? (
+                      <span className={selected ? "text-white" : "text-[var(--danger)]"}> ●</span>
+                    ) : null}
+                  </span>
+                  <span className="num block text-sm font-bold leading-tight">
+                    {Number(d.slice(8))}
+                  </span>
+                  <span className="num block text-[10px] leading-tight">
+                    {fmtB(u)}/{fmtB(cap)}
+                  </span>
+                  <span
+                    className={`mt-0.5 block h-1 w-full overflow-hidden rounded-full ${
+                      selected ? "bg-white/40" : "bg-[var(--surface-alt)]"
+                    }`}
+                  >
+                    <span
+                      className={`block h-full ${
+                        selected
+                          ? "bg-white"
+                          : cap > 0 && u > cap
+                            ? "bg-[var(--danger)]"
+                            : "bg-[var(--accent)]"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            aria-label={t("member.nextWeek")}
+            className="rounded-md border border-[var(--border)] px-1.5 text-sm text-[var(--text)]"
+            onClick={() => setDate(shiftDate(date, 7))}
+          >
+            →
+          </button>
+        </div>
         <Card>
           <div className="flex flex-wrap items-end gap-3">
             <div>
