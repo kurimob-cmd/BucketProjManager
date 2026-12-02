@@ -6,7 +6,21 @@
 // 4 people, 36 tasks (done / in-progress / pool), and one uncertain work item.
 // Estimates, re-estimates and actuals are arranged so the EVM numbers, the
 // project progress line and the trend alerts all show something meaningful
-// (SPI 0.82, CPI 0.90, one pack behind schedule, re-estimate trend alert).
+// (SPI 0.82, CPI 0.90, two packs behind schedule, re-estimate trend alert).
+//
+// Story notes for readers of the demo:
+// - Packs carry categories (要件定義書 / 基本設計書 / 詳細設計書) so the
+//   per-category EVM roll-up has something to show; 製造・単体テスト stays
+//   uncategorized on purpose.
+// - 基本設計's due date is already past and 詳細設計 (whose planned window
+//   starts the working day after 基本設計's due date) has been started
+//   early but is slightly behind, so its lightning-line point sits a
+//   little left of the reference line, consistent with its SPI < 1.
+// - The remaining days of the current week are filled with pulled tasks
+//   for every member, and one member/day is deliberately over capacity
+//   (capacity 0.5 with 1.0 assigned) so the week view shows a red cell.
+//   Those assignments are all unfinished and planned after the reference
+//   day, so they do not move EV / PV / AC or the trend alerts.
 //
 // All dates are computed relative to the day the script runs, so the demo
 // always looks "in progress" no matter when it is seeded.
@@ -22,6 +36,7 @@
 // ./data/app.db). Without --force the script refuses to run on a database
 // that already contains a project.
 
+import { and, eq } from "drizzle-orm";
 import { db } from "../server/src/db";
 import * as schema from "../server/src/schema";
 
@@ -96,6 +111,7 @@ async function pack(
   frame: number,
   dueOffset: number,
   predecessorId: number | null,
+  category: string | null = null,
 ) {
   const [row] = await db
     .insert(schema.bucketGroups)
@@ -105,14 +121,23 @@ async function pack(
       frame,
       dueDate: day(dueOffset),
       predecessorId,
+      category,
       createdAt: BASE,
     })
     .returning({ id: schema.bucketGroups.id });
   return row!.id;
 }
-const g1 = await pack("要件定義", 5, -8, null);
-const g2 = await pack("基本設計", 8, 6, g1);
-const g3 = await pack("詳細設計", 10, 13, g2);
+// 基本設計's due date is in the past: the pack is past due and behind.
+// 詳細設計's planned window starts on the next working day after
+// 基本設計's due date — the Monday after that Friday, since weekends
+// are non-working — and its due date is placed so the window spans
+// 9 days: with EV 2 / frame 10 its lightning point lands ~1.2 days
+// behind the reference line, matching its SPI of 0.67. (Pack due dates
+// never feed the EVM numbers, which come from the tasks' planned
+// dates, so BAC/PV/EV/AC are unaffected by this placement.)
+const g1 = await pack("要件定義", 5, -8, null, "要件定義書");
+const g2 = await pack("基本設計", 8, -5, g1, "基本設計書");
+const g3 = await pack("詳細設計", 10, 6, g2, "詳細設計書");
 const g4 = await pack("製造・単体テスト", 12, 20, g3);
 
 /* ---------- tasks ---------- */
@@ -207,7 +232,8 @@ for (const t of [
   { title: "非機能要件の整理", pre: 0.5 },
 ]) await addTask(g2, { ...t, createdOffset: -9 });
 
-// 詳細設計 (frame 10) — 2 done ahead of its planned window, 1 in progress, rest pool.
+// 詳細設計 (frame 10) — started early (先行着手): 2 done inside its planned
+// window but behind the pace (EV 2), 1 in progress, rest pool.
 for (const t of [
   done("詳細設計（認証）", 1.0, takahashi, -3, 1.5, 1.0, -2, { difficulty: "high", createdOffset: -9 }),
   done("詳細設計（商品・在庫）", 1.0, tanaka, -2, 1.5, 1.0, -1, { createdOffset: -9 }),
@@ -261,10 +287,50 @@ await db.insert(schema.uncertainWorks).values({
   createdAt: created(-9),
 });
 
+/* ---------- this week's assignments (the days after the reference day) ---------- */
+// Fill the rest of the current week by pulling existing pool tasks for
+// every member. All of them stay unfinished and are planned after the
+// reference day, so BAC (same tasks), PV (planned dates are in the
+// future), EV and AC do not move, and — with no re-estimates set — the
+// trend alerts stay exactly as arranged above.
+async function assign(title: string, assigneeId: number, plannedOffset: number) {
+  const rows = await db
+    .update(schema.tasks)
+    .set({ status: "assigned", assigneeId, plannedDate: day(plannedOffset) })
+    .where(and(eq(schema.tasks.projectId, pid), eq(schema.tasks.title, title)))
+    .returning({ id: schema.tasks.id });
+  if (rows.length !== 1) {
+    throw new Error(`assign: expected 1 task titled "${title}", got ${rows.length}`);
+  }
+}
+// 鈴木 葵 — 基本設計をこのまま進める
+await assign("API設計", suzuki, 1);
+await assign("外部連携方式の検討", suzuki, 2);
+await assign("非機能要件の整理", suzuki, 2);
+// 高橋 蓮 — 詳細設計を先行して進める
+await assign("詳細設計（バッチ処理）", takahashi, 1);
+await assign("テスト観点の整理", takahashi, 2);
+// 田中 美咲 — 詳細設計を先行して進める
+await assign("エラー設計・例外方針", tanaka, 1);
+await assign("ログ設計", tanaka, 1);
+await assign("移行設計", tanaka, 2);
+// 佐藤 健 — リーダーも自分のバケットを持つ
+await assign("週次報告資料の作成", sato, 1);
+
+// 田中 美咲 on the day after next can only work half a day (capacity 0.5),
+// but 1.0 bucket of work is already pulled into it — the week view shows
+// this day over capacity (red).
+await db.insert(schema.dayBuckets).values({
+  memberId: tanaka,
+  date: day(2),
+  capacity: 0.5,
+});
+
 console.log("サンプルデータを投入しました:");
 console.log("  プロジェクト: ECサイト リニューアル");
-console.log("  パック: 要件定義 → 基本設計 → 詳細設計 → 製造・単体テスト（先行関係つき）");
-console.log("  メンバー: リーダー1名 + メンバー3名 / タスク: 36件（完了10・進行中2・プール24）");
+console.log("  パック: 要件定義 → 基本設計 → 詳細設計 → 製造・単体テスト（先行関係・分類つき）");
+console.log("  メンバー: リーダー1名 + メンバー3名 / タスク: 36件（完了10・進行中11・プール15）");
+console.log("  今週の割当: 基準日の翌日・翌々日に各メンバーへ割当済み（うち1名・1日は容量超過）");
 console.log("  不確実作業: 1件（予算3バケット）");
 console.log("  ログイン: 全員パスワード demo でログインできます（例: 佐藤 健 / demo）");
 console.log("サーバーを起動すると、そのままの状態で各画面を確認できます: bun run start");
