@@ -8,6 +8,22 @@ A prototype of the bucket-style project management tool.
 
 A team project management tool where work is managed in units of 1 day = 1 bucket (6 hours, with administrative time subtracted in advance). All estimates and actuals are recorded in 0.5-bucket steps.
 
+## Article series: bucket-style project management (Zenn, in Japanese)
+
+The thinking behind this tool is explained in an eight-part Zenn article series (in Japanese), also collected as a free book.
+
+- 📖 Free book: [Project management with 1 day = 1 bucket](https://zenn.dev/kuri_cmd/books/688417f020e95f)
+- Part 1: [Why I stopped estimating in hours — project management with 1 day = 1 bucket](https://zenn.dev/kuri_cmd/articles/ddc18aceba194b)
+- Part 2: [The seven things we decided *not* to do in project management](https://zenn.dev/kuri_cmd/articles/92bce3e131c7c8)
+- Part 3: [Why newcomers can't estimate — moving between the abstract and the concrete](https://zenn.dev/kuri_cmd/articles/17a99896a29f32)
+- Part 4: [A mechanism for saying "this can't be estimated" — managing uncertain work by budget](https://zenn.dev/kuri_cmd/articles/9098eaa9b4a0b1)
+- Part 5: [Not carrying unfinished work over](https://zenn.dev/kuri_cmd/articles/48d772ad3b160d)
+- Part 6: [Why "90% done" is the most dangerous status — computing EVM in buckets](https://zenn.dev/kuri_cmd/articles/a5d84c8106c2ce)
+- Part 7: ["Isn't this too rough?" "Isn't EVM outdated?" — answering every question about the bucket method](https://zenn.dev/kuri_cmd/articles/771e090e9937b1)
+- Part 8: [What is happening in an SPI 0.82 project? Reading the bucket method through demo data](https://zenn.dev/kuri_cmd/articles/15249c56ce046f)
+
+The series is also being reposted on Qiita (in Japanese): https://qiita.com/kuri-cmd
+
 ## How it works
 
 - **Tasks**: Split to at most 1 bucket each. Three values are recorded and compared: the pre-estimate (by the leader), the re-estimate just before starting (by the member), and the actual. Work volume and difficulty are kept as separate fields from the bucket estimate.
