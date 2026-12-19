@@ -30,6 +30,7 @@
   --on-accent: #ffffff;
   --accent-ink: #92400e;
   --danger: #a83a0b;
+  --on-danger: #ffffff;
   --ok: #33652e;
   --radius: 10px;
   --space-surface: var(--surface);
@@ -51,6 +52,7 @@
     --on-accent: #141a1e;
     --accent-ink: #f5c877;
     --danger: #f0835a;
+    --on-danger: #141a1e;
     --ok: #8fce84;
   }
 }
@@ -64,4 +66,14 @@
 
 .num {
   font-variant-numeric: tabular-nums;
+}
+
+/* Respect reduced-motion: no transitions/animations (charts included). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

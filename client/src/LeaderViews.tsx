@@ -17,12 +17,14 @@ fmtB,
 fmtRatio,
 fmtDateTime,
 frameChangesOf,
+frameReasonLabels,
 groupFrameSum,
 groupPacksByCategory,
 memberBreakdown,
 orderPacksByChain,
 orderPoolForPull,
 orderTasksByChain,
+parseSkillsInput,
 packDependents,
 packGanttRows,
 packReadiness,
@@ -38,6 +40,7 @@ weekdayShort,
 taskGanttRows, todayStr,
 type Approval,
 type Group,
+type Member,
 type State,
 type Task
 } from "./lib";
@@ -45,6 +48,7 @@ import {
 ACTUAL_OPTIONS,
 AccuracyChart,
 ApprovalHistory,
+ApprovalWaitingBadge,
 BUDGET_OPTIONS,
 BucketSelect,
 Card,
@@ -53,10 +57,16 @@ ESTIMATE_OPTIONS,
 ErrText,
 EvmPanel,
 FIELDS,
+ForecastLine,
 GraduatedFromLine,
 GanttProgressChart,
 PoolBadges,
+ReworkLines,
+ReworkRateLine,
+ReworkRecordForm,
 Section,
+SkillTagsBadge,
+SkillsInput,
 TaskMeta,
 TaskReadinessBadge,
 UncertainDecision,
@@ -84,6 +94,7 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
   const [groupId, setGroupId] = useState<string>(t.groupId != null ? String(t.groupId) : "");
   const [pred, setPred] = useState<string>(t.predecessorId != null ? String(t.predecessorId) : "");
   const [criteria, setCriteria] = useState(t.completionCriteria ?? "");
+  const [skills, setSkills] = useState(t.requiredSkills.join(", "));
   const [waitingFor, setWaitingFor] = useState(t.waitingFor ?? "");
   const [waitingSince, setWaitingSince] = useState(t.waitingSince ?? "");
   const groups = props.state.groups.filter((g) => g.projectId === t.projectId);
@@ -109,6 +120,7 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
         groupId: groupId === "" ? null : Number(groupId),
         predecessorId: predValue === "" ? null : Number(predValue),
         completionCriteria: criteria.trim() === "" ? null : criteria.trim(),
+        requiredSkills: parseSkillsInput(skills),
         waitingFor: waitingSince === "" ? null : waitingFor.trim() || null,
         waitingSince: waitingSince === "" ? null : waitingSince,
       }),
@@ -147,6 +159,14 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
           placeholder={tr("common.completionCriteriaPh")}
         />
       </label>
+      <div className="mt-2">
+        <SkillsInput
+          label={tr("common.requiredSkills")}
+          value={skills}
+          onChange={setSkills}
+          name={FIELDS.updateTask.requiredSkills.name}
+        />
+      </div>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <label className="block">
           <span className="text-xs text-[var(--dim)]">{tr("common.waitingFor")}</span>
@@ -237,7 +257,7 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
       <div className="mt-2 flex gap-2">
         <button
           type="button"
-          className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"
+          className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
           disabled={!title.trim() || save.isPending}
           onClick={() => save.mutate()}
         >
@@ -274,6 +294,7 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
   const [priority, setPriority] = useState("100");
   const [pred, setPred] = useState("");
   const [criteria, setCriteria] = useState("");
+  const [skills, setSkills] = useState("");
   const predOptions = props.state.tasks.filter(
     (x) => x.projectId === props.projectId && (x.groupId ?? null) === props.groupId,
   );
@@ -289,12 +310,14 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
         priority: Math.max(1, Math.min(999, Number(priority) || 100)),
         predecessorId: pred === "" ? null : Number(pred),
         completionCriteria: criteria.trim() === "" ? null : criteria.trim(),
+        requiredSkills: parseSkillsInput(skills),
       }),
     onSuccess: () => {
       refresh();
       setTitle("");
       setPred("");
       setCriteria("");
+      setSkills("");
       setOpen(false);
     },
     onError: (e) => setErr(e.message),
@@ -334,6 +357,14 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
           placeholder={t("common.completionCriteriaPh")}
         />
       </label>
+      <div className="mt-2">
+        <SkillsInput
+          label={t("common.requiredSkills")}
+          value={skills}
+          onChange={setSkills}
+          name={FIELDS.createTask.requiredSkills.name}
+        />
+      </div>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <VolumeDifficultySelects
           volume={volume}
@@ -375,7 +406,7 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
       <div className="mt-2 flex gap-2">
         <button
           type="button"
-          className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"
+          className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
           disabled={!title.trim() || add.isPending}
           onClick={() => {
             if (!title.trim()) {
@@ -418,6 +449,8 @@ function GroupCard(props: { state: State; group: Group }) {
     changerOptions[0] ? String(changerOptions[0].id) : "",
   );
   const [frameComment, setFrameComment] = useState("");
+  const [frameReasonKind, setFrameReasonKind] = useState("");
+  const frameChanged = Number(frame) !== g.frame;
   const [showFrameHistory, setShowFrameHistory] = useState(false);
   const frameChanges = frameChangesOf(props.state, g.id);
   const tasks = orderTasksByChain(props.state.tasks.filter((t) => t.groupId === g.id));
@@ -451,12 +484,17 @@ function GroupCard(props: { state: State; group: Group }) {
         dueDate: due === "" ? null : due,
         predecessorId: pred === "" ? null : Number(pred),
         changedById: changerId === "" ? null : Number(changerId),
+        frameReasonKind:
+          frameReasonKind === ""
+            ? null
+            : (frameReasonKind as "scope" | "overrun" | "other"),
         frameComment: frameComment.trim() === "" ? null : frameComment.trim(),
       }),
     onSuccess: () => {
       refresh();
       setEditing(false);
       setFrameComment("");
+      setFrameReasonKind("");
     },
     onError: (e) => setErr(e.message),
   });
@@ -506,6 +544,8 @@ function GroupCard(props: { state: State; group: Group }) {
         label={g.acceptanceCriteria ? tr("common.acceptanceCriteriaLine", { text: g.acceptanceCriteria }) : ""}
         text={g.acceptanceCriteria}
       />
+      <ForecastLine state={props.state} group={g} />
+      <ReworkRateLine state={props.state} projectId={g.projectId} groupId={g.id} />
       {over ? (
         <p className="mt-1 rounded-md border border-[var(--danger)] px-2 py-1 text-sm font-bold text-[var(--danger)]">
           {tr("leader.overSignal", {
@@ -545,6 +585,11 @@ function GroupCard(props: { state: State; group: Group }) {
                       ? `${tr("ui.metaSep")}${tr("leader.changedBy", {
                           name:
                             props.state.members.find((m) => m.id === c.changedById)?.name ?? "?",
+                        })}`
+                      : ""}
+                    {c.reasonKind != null
+                      ? `${tr("ui.metaSep")}${tr("leader.frameChangeReason", {
+                          kind: frameReasonLabels()[c.reasonKind],
                         })}`
                       : ""}
                     {`${tr("ui.metaSep")}${fmtDateTime(c.createdAt)}`}
@@ -625,9 +670,28 @@ function GroupCard(props: { state: State; group: Group }) {
               </select>
             </label>
             <label className="block">
+              <span className="text-xs text-[var(--dim)]">{tr("leader.frameReasonKind")}</span>
+              <select
+                {...FIELDS.updateGroup.frameReasonKind}
+                aria-label={tr("leader.frameReasonKindAria")}
+                aria-required={frameChanged}
+                className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={frameReasonKind}
+                onChange={(e) => setFrameReasonKind(e.target.value)}
+              >
+                <option value="">{tr("leader.frameReasonSelect")}</option>
+                {Object.entries(frameReasonLabels()).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
               <span className="text-xs text-[var(--dim)]">{tr("leader.frameReason")}</span>
               <input
                 {...FIELDS.updateGroup.frameComment}
+                aria-required={frameChanged}
                 aria-label={tr("leader.frameReasonAria")}
                 className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
                 value={frameComment}
@@ -667,8 +731,12 @@ function GroupCard(props: { state: State; group: Group }) {
           <div className="mt-2 flex gap-2">
             <button
               type="button"
-              className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"
-              disabled={!name.trim() || save.isPending}
+              className="min-h-[44px] rounded-md bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
+              disabled={
+                !name.trim() ||
+                save.isPending ||
+                (frameChanged && (frameReasonKind === "" || frameComment.trim() === ""))
+              }
               onClick={() => save.mutate()}
             >
               {tr("common.save")}
@@ -704,6 +772,7 @@ function GroupCard(props: { state: State; group: Group }) {
               text={t.completionCriteria}
             />
             <GraduatedFromLine state={props.state} taskId={t.id} />
+            <ReworkLines state={props.state} taskId={t.id} canDelete />
             {t.assigneeId != null ? (
               <span className="text-xs text-[var(--dim)]">
                 {tr("common.assignee", {
@@ -935,7 +1004,7 @@ export function GroupsView(props: { state: State; projectId: number; meId: numbe
           <ErrText text={err} />
           <button
             type="button"
-            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             disabled={!gName.trim() || createGroup.isPending}
             onClick={() => {
               if (!gName.trim()) {
@@ -1075,7 +1144,7 @@ export function GroupsView(props: { state: State; projectId: number; meId: numbe
           </div>
           <button
             type="button"
-            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            className="mt-2 min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             disabled={!uTitle.trim() || createUncertain.isPending}
             onClick={() => {
               if (!uTitle.trim()) {
@@ -1087,6 +1156,20 @@ export function GroupsView(props: { state: State; projectId: number; meId: numbe
           >
             {tr("leader.addUncertain")}
           </button>
+        </Card>
+      </Section>
+
+      <Section title={tr("common.reworkSection")}>
+        <Card>
+          <p className="text-xs text-[var(--dim)]">{tr("common.reworkNote")}</p>
+          <ReworkRateLine state={props.state} projectId={props.projectId} />
+          <div className="mt-2">
+            <ReworkRecordForm
+              state={props.state}
+              memberId={props.meId}
+              projectId={props.projectId}
+            />
+          </div>
         </Card>
       </Section>
     </div>
@@ -1112,6 +1195,9 @@ function approvalMeta(state: State, a: Approval): string {
       ? a.kind === "task"
         ? i18nT("leader.metaInitial", { v: fmtB(a.buckets) })
         : i18nT("leader.metaBudget", { v: fmtB(a.buckets) })
+      : null,
+    a.requiredSkills.length > 0
+      ? i18nT("common.skillTags", { tags: a.requiredSkills.join(", ") })
       : null,
     by ? i18nT("leader.metaRequestedBy", { name: by }) : null,
   ]
@@ -1152,6 +1238,7 @@ function PendingApprovalCard(props: {
         <span className="ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--accent-ink)]">
           {approvalStatusLabels()[a.status]}
         </span>
+        <ApprovalWaitingBadge state={props.state} approval={a} />
       </p>
       <p className="mt-0.5 text-xs text-[var(--dim)]">{approvalMeta(props.state, a)}</p>
       <CriteriaText
@@ -1174,7 +1261,7 @@ function PendingApprovalCard(props: {
       <div className="mt-2 flex gap-2">
         <button
           type="button"
-          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
           disabled={resolve.isPending}
           onClick={() => resolve.mutate(true)}
         >
@@ -1595,6 +1682,12 @@ export function ProjectView(props: { state: State; projectId: number; showDataTr
                       label={g.acceptanceCriteria ? t("common.acceptanceCriteriaLine", { text: g.acceptanceCriteria }) : ""}
                       text={g.acceptanceCriteria}
                     />
+                    <ForecastLine state={props.state} group={g} />
+                    <ReworkRateLine
+                      state={props.state}
+                      projectId={props.projectId}
+                      groupId={g.id}
+                    />
                     <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-alt)]">
                       <div
                         className="h-full rounded-full bg-[var(--accent)]"
@@ -1675,18 +1768,98 @@ function MemberPasswordForm(props: { memberId: number }) {
   );
 }
 
+function MemberEditForm(props: { member: Member; onDone: () => void }) {
+  const { t } = useLang();
+  const refresh = useRefresh();
+  const m = props.member;
+  const [err, setErr] = useState<string | null>(null);
+  const [name, setName] = useState(m.name);
+  const [role, setRole] = useState<"leader" | "member">(m.role);
+  const [skills, setSkills] = useState(m.skills.join(", "));
+  const save = useMutation({
+    mutationFn: async () =>
+      await api.updateMember({
+        id: m.id,
+        name: name.trim(),
+        role,
+        skills: parseSkillsInput(skills),
+      }),
+    onSuccess: () => {
+      refresh();
+      props.onDone();
+    },
+    onError: (e) => setErr(e.message),
+  });
+  return (
+    <div className="mt-2 rounded-md bg-[var(--surface-alt)] p-2">
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className="text-xs text-[var(--dim)]">{t("common.nameLabel")}</span>
+          <input
+            {...FIELDS.updateMember.name}
+            aria-label={t("app.memberName")}
+            className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs text-[var(--dim)]">{t("common.roleLabel")}</span>
+          <select
+            aria-label={t("common.roleLabel")}
+            className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            value={role}
+            onChange={(e) => setRole(e.target.value as "leader" | "member")}
+          >
+            <option value="member">{t("common.member")}</option>
+            <option value="leader">{t("common.leader")}</option>
+          </select>
+        </label>
+        <SkillsInput
+          label={t("common.skillsLabel")}
+          value={skills}
+          onChange={setSkills}
+          name={FIELDS.updateMember.skills.name}
+        />
+      </div>
+      <ErrText text={err} />
+      <div className="mt-2 flex gap-2">
+        <button
+          type="button"
+          className="min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
+          disabled={!name.trim() || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          {t("common.save")}
+        </button>
+        <button
+          type="button"
+          className="min-h-[44px] rounded-md border border-[var(--border)] px-4 py-2 text-sm text-[var(--text)]"
+          onClick={props.onDone}
+        >
+          {t("common.cancel")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function MembersView(props: { state: State }) {
   const { t } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [role, setRole] = useState<"leader" | "member">("member");
+  const [skills, setSkills] = useState("");
+  const [editMemberId, setEditMemberId] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const add = useMutation({
-    mutationFn: async () => await api.createMember({ name: name.trim(), role }),
+    mutationFn: async () =>
+      await api.createMember({ name: name.trim(), role, skills: parseSkillsInput(skills) }),
     onSuccess: () => {
       refresh();
       setName("");
+      setSkills("");
     },
     onError: (e) => setErr(e.message),
   });
@@ -1724,11 +1897,17 @@ export function MembersView(props: { state: State }) {
                 <option value="leader">{t("common.leader")}</option>
               </select>
             </label>
+            <SkillsInput
+              label={t("common.skillsLabel")}
+              value={skills}
+              onChange={setSkills}
+              name={FIELDS.createMember.skills.name}
+            />
           </div>
           <ErrText text={err} />
           <button
             type="button"
-            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            className="mt-2 min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             disabled={!name.trim() || add.isPending}
             onClick={() => {
               if (!name.trim()) {
@@ -1743,7 +1922,7 @@ export function MembersView(props: { state: State }) {
           <ul className="mt-3 divide-y divide-[var(--border)]">
             {props.state.members.map((m) => (
               <li key={m.id} className="py-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     className={`text-sm ${selected?.id === m.id ? "font-bold text-[var(--text)]" : "text-[var(--accent-ink)] underline"}`}
@@ -1757,14 +1936,26 @@ export function MembersView(props: { state: State }) {
                   <span className="text-xs text-[var(--dim)]">
                     {m.hasPassword ? t("auth.passwordSet") : t("auth.passwordNotSet")}
                   </span>
+                  <SkillTagsBadge skills={m.skills} />
                   <button
                     type="button"
-                    className="ml-auto text-xs text-[var(--danger)]"
+                    className="ml-auto min-h-[44px] px-2 text-xs text-[var(--accent-ink)] underline"
+                    aria-expanded={editMemberId === m.id}
+                    onClick={() => setEditMemberId(editMemberId === m.id ? null : m.id)}
+                  >
+                    {t("leader.memberEdit")}
+                  </button>
+                  <button
+                    type="button"
+                    className="min-h-[44px] px-2 text-xs text-[var(--danger)]"
                     onClick={() => del.mutate(m.id)}
                   >
                     {t("common.delete")}
                   </button>
                 </div>
+                {editMemberId === m.id ? (
+                  <MemberEditForm member={m} onDone={() => setEditMemberId(null)} />
+                ) : null}
                 <MemberPasswordForm memberId={m.id} />
               </li>
             ))}
@@ -1922,7 +2113,7 @@ export function CalendarView(props: { state: State }) {
                   type="button"
                   className={`rounded-md px-2 py-1 text-xs font-bold ${
                     tapKind === k
-                      ? "bg-[var(--accent)] text-white"
+                      ? "bg-[var(--accent)] text-[var(--on-accent)]"
                       : "border border-[var(--border)] text-[var(--text)]"
                   }`}
                   onClick={() => setTapKind(k)}
@@ -2021,7 +2212,7 @@ export function CalendarView(props: { state: State }) {
             </label>
             <button
               type="button"
-              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
               disabled={!addDate || setDay.isPending}
               onClick={() => {
                 if (addDate) setDay.mutate({ date: addDate, kind: addKind });

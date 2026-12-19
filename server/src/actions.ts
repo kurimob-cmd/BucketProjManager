@@ -45,6 +45,59 @@ function normalizeCriteria(value: string | null | undefined): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
+// Skill tags: free-form labels (member-held skills / task-required
+// skills). Clients send them as a string array; storage is a JSON
+// array in a TEXT column. Matching is case-insensitive, display keeps
+// the first-seen casing. Tags never restrict who may pull a task —
+// they only order the pool toward matching work.
+const skillsArg = z
+  .array(z.string().trim().min(1).max(30))
+  .max(10)
+  .nullable()
+  .optional();
+
+/** Normalizes skill tags: trim, drop empties, dedupe (case-insensitive). */
+function normalizeSkills(
+  value: string[] | null | undefined,
+): string[] {
+  if (!value) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of value) {
+    const tag = raw.trim();
+    if (tag === "") continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+/** Skills for storage: JSON array text, or null when empty. */
+function skillsToDb(value: string[] | null | undefined): string | null {
+  const tags = normalizeSkills(value);
+  return tags.length > 0 ? JSON.stringify(tags) : null;
+}
+
+/** Skills from storage: tolerant parse (legacy null / bad JSON = []). */
+function skillsFromDb(value: string | null): string[] {
+  if (value == null) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? normalizeSkills(parsed.filter((x): x is string => typeof x === "string"))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+// Why a pack frame changed: scope growth (deliverable grew) vs
+// estimate overrun (same scope, costs more) vs other. Required,
+// together with a comment, whenever the frame actually changes.
+const frameReasonKindEnum = z.enum(["scope", "overrun", "other"]);
+
 /** Normalizes a category argument: whitespace-only becomes null. */
 function normalizeCategory(value: string | null | undefined): string | null {
   if (value == null) return null;
@@ -131,6 +184,14 @@ const ERR = {
   pullWaiting: {
     ja: "待ち中のタスクは引けません。待ちを解除してから引いてください",
     en: "A waiting task cannot be pulled. Clear the wait first",
+  },
+  frameReasonRequired: {
+    ja: "枠を変更する場合は、理由区分（スコープ増／見積もり超過／その他）とコメントが必須です",
+    en: "Changing the frame requires a reason kind (scope growth / estimate overrun / other) and a comment",
+  },
+  reworkTaskNotDone: {
+    ja: "手戻りは完了したタスクに対して記録してください",
+    en: "Rework can only be recorded against a completed task",
   },
   pullPredWaiting: {
     ja: "先行タスクが未完了のため、まだ引けません",
@@ -257,6 +318,7 @@ const memberShape = z.object({
   role: z.enum(["leader", "member"]),
   // The password hash itself is never exposed; only whether one is set.
   hasPassword: z.boolean(),
+  skills: z.array(z.string()),
   createdAt: z.string(),
 });
 const groupShape = z.object({
@@ -276,6 +338,7 @@ const taskShape = z.object({
   groupId: z.number().nullable(),
   title: z.string(),
   completionCriteria: z.string().nullable(),
+  requiredSkills: z.array(z.string()),
   volume: volumeEnum,
   difficulty: difficultyEnum,
   preEstimate: z.number().nullable(),
@@ -331,6 +394,7 @@ const approvalShape = z.object({
   groupId: z.number().nullable(),
   title: z.string(),
   completionCriteria: z.string().nullable(),
+  requiredSkills: z.array(z.string()),
   volume: volumeEnum.nullable(),
   difficulty: difficultyEnum.nullable(),
   buckets: z.number().nullable(),
@@ -344,7 +408,20 @@ const frameChangeShape = z.object({
   oldFrame: z.number(),
   newFrame: z.number(),
   changedById: z.number().nullable(),
+  // Null on rows recorded before reason kinds existed.
+  reasonKind: frameReasonKindEnum.nullable(),
   comment: z.string().nullable(),
+  createdAt: z.string(),
+});
+const reworkShape = z.object({
+  id: z.number(),
+  taskId: z.number(),
+  projectId: z.number(),
+  groupId: z.number().nullable(),
+  reason: z.string(),
+  actual: z.number(),
+  date: z.string(),
+  memberId: z.number().nullable(),
   createdAt: z.string(),
 });
 const calendarDayShape = z.object({
@@ -459,6 +536,7 @@ export const Actions = {
       approvals: z.array(approvalShape),
       approvalRounds: z.array(approvalRoundShape),
       frameChanges: z.array(frameChangeShape),
+      reworkRecords: z.array(reworkShape),
       calendarDays: z.array(calendarDayShape),
     }),
     async handler(ctx) {
@@ -474,6 +552,7 @@ export const Actions = {
         approvals,
         approvalRounds,
         frameChanges,
+        reworkRecords,
         calendarDays,
       ] = await Promise.all([
         db.select().from(schema.projects).orderBy(asc(schema.projects.id)),
@@ -486,6 +565,7 @@ export const Actions = {
         db.select().from(schema.approvalRequests).orderBy(asc(schema.approvalRequests.id)),
         db.select().from(schema.approvalRounds).orderBy(asc(schema.approvalRounds.id)),
         db.select().from(schema.packFrameChanges).orderBy(asc(schema.packFrameChanges.id)),
+        db.select().from(schema.reworkRecords).orderBy(asc(schema.reworkRecords.id)),
         db.select().from(schema.calendarDays).orderBy(asc(schema.calendarDays.date)),
       ]);
       return {
@@ -495,10 +575,15 @@ export const Actions = {
           name: r.name,
           role: r.role,
           hasPassword: r.passwordHash != null,
+          skills: skillsFromDb(r.skills),
           createdAt: r.createdAt.toISOString(),
         })),
         groups: groups.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
-        tasks: tasks.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        tasks: tasks.map((r) => ({
+          ...r,
+          requiredSkills: skillsFromDb(r.requiredSkills),
+          createdAt: r.createdAt.toISOString(),
+        })),
         dayBuckets,
         uncertainWorks: uncertainWorks.map((r) => ({
           ...r,
@@ -508,13 +593,21 @@ export const Actions = {
           ...r,
           createdAt: r.createdAt.toISOString(),
         })),
-        approvals: approvals.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+        approvals: approvals.map((r) => ({
+          ...r,
+          requiredSkills: skillsFromDb(r.requiredSkills),
+          createdAt: r.createdAt.toISOString(),
+        })),
         approvalRounds: approvalRounds.map((r) => ({
           ...r,
           submittedAt: r.submittedAt.toISOString(),
           decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null,
         })),
         frameChanges: frameChanges.map((r) => ({
+          ...r,
+          createdAt: r.createdAt.toISOString(),
+        })),
+        reworkRecords: reworkRecords.map((r) => ({
           ...r,
           createdAt: r.createdAt.toISOString(),
         })),
@@ -565,6 +658,7 @@ export const Actions = {
           .where(eq(schema.uncertainEvents.uncertainId, u.id));
       }
       await db.delete(schema.uncertainWorks).where(eq(schema.uncertainWorks.projectId, args.id));
+      await db.delete(schema.reworkRecords).where(eq(schema.reworkRecords.projectId, args.id));
       await db.delete(schema.tasks).where(eq(schema.tasks.projectId, args.id));
       const projGroups = await db
         .select({ id: schema.bucketGroups.id })
@@ -583,10 +677,12 @@ export const Actions = {
   }),
 
   createMember: defineAction({
-    description: "Adds a person (leader or member) to the roster.",
+    description:
+      "Adds a person (leader or member) to the roster, with optional free-form skill tags.",
     request: z.object({
       name: z.string().trim().min(1).max(40),
       role: z.enum(["leader", "member"]),
+      skills: skillsArg,
     }),
     response: idResponse,
     async handler(ctx, args) {
@@ -594,11 +690,41 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .insert(schema.members)
-        .values({ name: args.name, role: args.role })
+        .values({ name: args.name, role: args.role, skills: skillsToDb(args.skills) })
         .returning({ id: schema.members.id });
       if (!row) throw new Error("createMember: insert returned no rows");
       ctx.invalidateQueries();
       return { id: row.id };
+    },
+  }),
+
+  updateMember: defineAction({
+    description:
+      "Edits a person's name, role or skill tags (leader only). Passwords are separate (setMemberPassword).",
+    request: z.object({
+      id: z.number().int().positive(),
+      name: z.string().trim().min(1).max(40).optional(),
+      role: z.enum(["leader", "member"]).optional(),
+      skills: skillsArg,
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
+      const db = ctx.db<typeof schema>();
+      const [member] = await db
+        .select({ id: schema.members.id })
+        .from(schema.members)
+        .where(eq(schema.members.id, args.id));
+      if (!member) throw new Error(emsg(ctx.lang, "memberNotFound"));
+      const patch: Record<string, unknown> = {};
+      if (args.name !== undefined) patch.name = args.name;
+      if (args.role !== undefined) patch.role = args.role;
+      if (args.skills !== undefined) patch.skills = skillsToDb(args.skills);
+      if (Object.keys(patch).length > 0) {
+        await db.update(schema.members).set(patch).where(eq(schema.members.id, args.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 
@@ -617,6 +743,10 @@ export const Actions = {
         .update(schema.uncertainWorks)
         .set({ assigneeId: null })
         .where(eq(schema.uncertainWorks.assigneeId, args.id));
+      await db
+        .update(schema.reworkRecords)
+        .set({ memberId: null })
+        .where(eq(schema.reworkRecords.memberId, args.id));
       await db.delete(schema.dayBuckets).where(eq(schema.dayBuckets.memberId, args.id));
       // Deleting a person also ends their login sessions.
       await db.delete(schema.sessions).where(eq(schema.sessions.memberId, args.id));
@@ -695,7 +825,7 @@ export const Actions = {
 
   updateGroup: defineAction({
     description:
-      "Edits a bucket group's name, category, frame, due date or predecessor pack (validated against cycles). When the frame changes, the change is appended to the pack's frame-change history with the changer and an optional reason comment.",
+      "Edits a bucket group's name, category, frame, due date or predecessor pack (validated against cycles). When the frame changes, a reason kind (scope growth / estimate overrun / other) and a reason comment are both required, and the change is appended to the pack's frame-change history with the changer — separating scope changes from estimate overruns.",
     request: z.object({
       id: z.number().int().positive(),
       name: z.string().trim().min(1).max(80).optional(),
@@ -705,6 +835,7 @@ export const Actions = {
       dueDate: dateStr.nullable().optional(),
       predecessorId: z.number().int().positive().nullable().optional(),
       changedById: z.number().int().positive().nullable().optional(),
+      frameReasonKind: frameReasonKindEnum.nullable().optional(),
       frameComment: z.string().trim().max(300).nullable().optional(),
     }),
     response: okResponse,
@@ -716,6 +847,13 @@ export const Actions = {
         .from(schema.bucketGroups)
         .where(eq(schema.bucketGroups.id, args.id));
       if (!before) throw new Error(emsg(ctx.lang, "packNotFound"));
+      const frameChanging = args.frame !== undefined && args.frame !== before.frame;
+      if (
+        frameChanging &&
+        (args.frameReasonKind == null || (args.frameComment ?? "").trim() === "")
+      ) {
+        throw new Error(emsg(ctx.lang, "frameReasonRequired"));
+      }
       const patch: Partial<{
         name: string;
         category: string | null;
@@ -740,13 +878,14 @@ export const Actions = {
       if (Object.keys(patch).length > 0) {
         await db.update(schema.bucketGroups).set(patch).where(eq(schema.bucketGroups.id, args.id));
       }
-      if (args.frame !== undefined && args.frame !== before.frame) {
+      if (frameChanging && args.frame !== undefined) {
         await db.insert(schema.packFrameChanges).values({
           groupId: args.id,
           oldFrame: before.frame,
           newFrame: args.frame,
           changedById: args.changedById ?? null,
-          comment: args.frameComment ?? null,
+          reasonKind: args.frameReasonKind ?? null,
+          comment: (args.frameComment ?? "").trim() || null,
         });
       }
       ctx.invalidateQueries();
@@ -772,6 +911,10 @@ export const Actions = {
         .set({ predecessorId: null })
         .where(eq(schema.bucketGroups.predecessorId, args.id));
       await db
+        .update(schema.reworkRecords)
+        .set({ groupId: null })
+        .where(eq(schema.reworkRecords.groupId, args.id));
+      await db
         .delete(schema.packFrameChanges)
         .where(eq(schema.packFrameChanges.groupId, args.id));
       await db.delete(schema.bucketGroups).where(eq(schema.bucketGroups.id, args.id));
@@ -788,6 +931,7 @@ export const Actions = {
       groupId: z.number().int().positive().nullable().optional(),
       title: z.string().trim().min(1).max(120),
       completionCriteria: criteriaStr,
+      requiredSkills: skillsArg,
       volume: volumeEnum,
       difficulty: difficultyEnum,
       preEstimate: halfStep(0.5, 1).nullable().optional(),
@@ -816,6 +960,7 @@ export const Actions = {
           groupId: args.groupId ?? null,
           title: args.title,
           completionCriteria: normalizeCriteria(args.completionCriteria),
+          requiredSkills: skillsToDb(args.requiredSkills),
           volume: args.volume,
           difficulty: args.difficulty,
           preEstimate: args.preEstimate ?? null,
@@ -837,6 +982,7 @@ export const Actions = {
       id: z.number().int().positive(),
       title: z.string().trim().min(1).max(120).optional(),
       completionCriteria: criteriaStr,
+      requiredSkills: skillsArg,
       volume: volumeEnum.optional(),
       difficulty: difficultyEnum.optional(),
       preEstimate: halfStep(0.5, 1).nullable().optional(),
@@ -854,6 +1000,8 @@ export const Actions = {
       if (args.title !== undefined) patch.title = args.title;
       if (args.completionCriteria !== undefined)
         patch.completionCriteria = normalizeCriteria(args.completionCriteria);
+      if (args.requiredSkills !== undefined)
+        patch.requiredSkills = skillsToDb(args.requiredSkills);
       if (args.volume !== undefined) patch.volume = args.volume;
       if (args.difficulty !== undefined) patch.difficulty = args.difficulty;
       if (args.preEstimate !== undefined) patch.preEstimate = args.preEstimate;
@@ -910,6 +1058,7 @@ export const Actions = {
         .update(schema.uncertainWorks)
         .set({ convertedTaskId: null })
         .where(eq(schema.uncertainWorks.convertedTaskId, args.id));
+      await db.delete(schema.reworkRecords).where(eq(schema.reworkRecords.taskId, args.id));
       await db.delete(schema.tasks).where(eq(schema.tasks.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -1055,6 +1204,7 @@ export const Actions = {
           title: args.followUpTitle,
           // The remainder is judged by the same definition of done.
           completionCriteria: orig.completionCriteria,
+          requiredSkills: orig.requiredSkills,
           volume: orig.volume,
           difficulty: orig.difficulty,
           preEstimate: args.followUpPreEstimate ?? orig.preEstimate,
@@ -1146,6 +1296,61 @@ export const Actions = {
       if (!row) throw new Error("recordInterruption: insert returned no rows");
       ctx.invalidateQueries();
       return { id: row.id };
+    },
+  }),
+
+  recordRework: defineAction({
+    description:
+      "Records rework: work that came back after a task was completed, linked to the original (done) task with a required reason and the actual buckets it took. No estimate; excluded from EVM like interruption work and surfaced via the rework rate (rework actuals / total actuals) per project and pack. Leaders may record for anyone; members for themselves.",
+    request: z.object({
+      taskId: z.number().int().positive(),
+      reason: z.string().trim().min(1).max(300),
+      actual: halfStep(0.5, 5),
+      date: dateStr,
+      memberId: z.number().int().positive().nullable().optional(),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      if (args.memberId != null) requireSelfOrLeader(ctx, args.memberId);
+      const db = ctx.db<typeof schema>();
+      const [task] = await db
+        .select()
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, args.taskId));
+      if (!task) throw new Error(emsg(ctx.lang, "taskNotFound"));
+      if (task.status !== "done") {
+        throw new Error(emsg(ctx.lang, "reworkTaskNotDone"));
+      }
+      const memberId = await resolveActorId(ctx, db, args.memberId);
+      const [row] = await db
+        .insert(schema.reworkRecords)
+        .values({
+          taskId: task.id,
+          // Snapshot project/pack so rates stay put if the task moves.
+          projectId: task.projectId,
+          groupId: task.groupId,
+          reason: args.reason,
+          actual: args.actual,
+          date: args.date,
+          memberId,
+        })
+        .returning({ id: schema.reworkRecords.id });
+      if (!row) throw new Error("recordRework: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteRework: defineAction({
+    description: "Deletes a rework record (leader only; for correcting a mis-record).",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      requireLeader(ctx);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.reworkRecords).where(eq(schema.reworkRecords.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 
@@ -1398,6 +1603,7 @@ export const Actions = {
       groupId: z.number().int().positive().nullable().optional(),
       title: z.string().trim().min(1).max(120),
       completionCriteria: criteriaStr,
+      requiredSkills: skillsArg,
       volume: volumeEnum.nullable().optional(),
       difficulty: difficultyEnum.nullable().optional(),
       buckets: halfStep(0.5, 3).nullable().optional(),
@@ -1420,6 +1626,8 @@ export const Actions = {
           title: args.title,
           completionCriteria:
             args.kind === "task" ? normalizeCriteria(args.completionCriteria) : null,
+          requiredSkills:
+            args.kind === "task" ? skillsToDb(args.requiredSkills) : null,
           volume: args.volume ?? null,
           difficulty: args.difficulty ?? null,
           buckets: args.buckets ?? null,
@@ -1497,6 +1705,7 @@ export const Actions = {
             groupId: req.groupId,
             title: req.title,
             completionCriteria: req.completionCriteria,
+            requiredSkills: req.requiredSkills,
             volume: req.volume ?? "medium",
             difficulty: req.difficulty ?? "medium",
             preEstimate: req.buckets != null ? Math.min(req.buckets, 1) : null,
@@ -1524,6 +1733,7 @@ export const Actions = {
       id: z.number().int().positive(),
       title: z.string().trim().min(1).max(120),
       completionCriteria: criteriaStr,
+      requiredSkills: skillsArg,
       volume: volumeEnum.nullable().optional(),
       difficulty: difficultyEnum.nullable().optional(),
       buckets: halfStep(0.5, 3).nullable().optional(),
@@ -1550,6 +1760,9 @@ export const Actions = {
       if (args.completionCriteria !== undefined)
         patch.completionCriteria =
           req.kind === "task" ? normalizeCriteria(args.completionCriteria) : null;
+      if (args.requiredSkills !== undefined)
+        patch.requiredSkills =
+          req.kind === "task" ? skillsToDb(args.requiredSkills) : null;
       if (args.volume !== undefined) patch.volume = args.volume;
       if (args.difficulty !== undefined) patch.difficulty = args.difficulty;
       if (args.buckets !== undefined) patch.buckets = args.buckets;

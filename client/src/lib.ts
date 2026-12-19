@@ -17,6 +17,7 @@ export type UncertainEvent = State["uncertainEvents"][number];
 export type Approval = State["approvals"][number];
 export type ApprovalRound = State["approvalRounds"][number];
 export type FrameChange = State["frameChanges"][number];
+export type Rework = State["reworkRecords"][number];
 export type CalendarDay = State["calendarDays"][number];
 
 /** Frame-change history of one pack, oldest first. */
@@ -265,6 +266,11 @@ export interface Evm {
 function evmOfTasks(all: Task[], today: string): Evm {
   // Interruption work (actuals only, no estimate) is excluded from EVM
   // like LOE; it is surfaced via the monthly interruption rate instead.
+  // Rework is excluded the same way (separate table, so it never enters
+  // here): the original task already earned its EV under the 0/100
+  // rule, and folding bounce cost into AC would rewrite CPI for work
+  // whose estimate never covered the bounce. It is surfaced as the
+  // rework rate instead (see reworkStats below).
   const mine = all.filter((t) => !t.interruption);
   const bac = mine.reduce((s, t) => s + (t.preEstimate ?? 0), 0);
   const pv = mine
@@ -900,6 +906,16 @@ export function computeAlerts(state: State, projectId: number): Alert[] {
       });
     }
   }
+  for (const a of state.approvals) {
+    if (a.projectId !== projectId || a.status !== "pending") continue;
+    const days = approvalPendingDays(state, a, todayStr());
+    if (days != null && days > 3) {
+      alerts.push({
+        id: `approval-${a.id}`,
+        text: tr("lib.alertApproval", { title: a.title, days }),
+      });
+    }
+  }
   const reRatios = projectTasks
     .filter((t) => t.preEstimate != null && t.preEstimate > 0 && t.reEstimate != null)
     .slice(-5)
@@ -1085,11 +1101,19 @@ export function interruptionStats(tasks: Task[], month: string): InterruptionSta
 
 /**
  * Pull order for the pool: pullable tasks first (predecessor finished
- * and not waiting), then least pack slack, then longest stagnation,
- * then leader priority. Choice stays free — this only orders the list;
- * unpullable tasks sink to the bottom and are shown as waiting.
+ * and not waiting), then — when the pulling member's skills are given —
+ * skill match (full match, then partial, then no skill required, then
+ * required-but-unmatched), then least pack slack, then longest
+ * stagnation, then leader priority. Choice stays free — this only
+ * orders the list; unpullable tasks sink to the bottom and are shown
+ * as waiting. Skills never block a pull.
  */
-export function orderPoolForPull(state: State, tasks: Task[], today: string): Task[] {
+export function orderPoolForPull(
+  state: State,
+  tasks: Task[],
+  today: string,
+  memberSkills?: string[],
+): Task[] {
   const slackOf = (t: Task): number => {
     if (t.groupId == null) return Number.POSITIVE_INFINITY;
     const g = state.groups.find((x) => x.id === t.groupId);
@@ -1098,10 +1122,20 @@ export function orderPoolForPull(state: State, tasks: Task[], today: string): Ta
   };
   const pullable = (t: Task): boolean =>
     t.waitingSince == null && taskReadiness(state, t).ready;
+  const skillTier = (t: Task): number => {
+    if (memberSkills === undefined) return 0;
+    const m = skillMatch(t.requiredSkills, memberSkills);
+    if (m.total === 0) return 2;
+    if (m.matched === m.total) return 0;
+    if (m.matched > 0) return 1;
+    return 3;
+  };
   return [...tasks].sort((a, b) => {
     const pa = pullable(a) ? 0 : 1;
     const pb = pullable(b) ? 0 : 1;
     if (pa !== pb) return pa - pb;
+    const tier = skillTier(a) - skillTier(b);
+    if (tier !== 0) return tier;
     const sa = slackOf(a);
     const sb = slackOf(b);
     if (sa !== sb) return sa - sb;
@@ -1109,4 +1143,221 @@ export function orderPoolForPull(state: State, tasks: Task[], today: string): Ta
     if (age !== 0) return age;
     return a.priority - b.priority || a.id - b.id;
   });
+}
+
+/* ---------------- Skill tags ---------------- */
+
+/** Parses a comma / Japanese-comma / whitespace separated tag input. */
+export function parseSkillsInput(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of text.split(/[,、\s]+/)) {
+    const tag = raw.trim();
+    if (tag === "") continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out.slice(0, 10);
+}
+
+export interface SkillMatch {
+  /** Required tags the member holds (case-insensitive). */
+  matched: number;
+  /** Required tags on the task. */
+  total: number;
+  /** Required tags the member does not hold. */
+  missing: string[];
+}
+
+export function skillMatch(required: string[], held: string[]): SkillMatch {
+  const heldKeys = new Set(held.map((x) => x.toLowerCase()));
+  const missing = required.filter((x) => !heldKeys.has(x.toLowerCase()));
+  return { matched: required.length - missing.length, total: required.length, missing };
+}
+
+/* ---------------- Frame-change reason kinds ---------------- */
+
+export type FrameReasonKind = NonNullable<FrameChange["reasonKind"]>;
+
+export const FRAME_REASON_LABEL: Record<Lang, Record<FrameReasonKind, string>> = {
+  ja: { scope: "スコープ増", overrun: "見積もり超過", other: "その他" },
+  en: { scope: "Scope growth", overrun: "Estimate overrun", other: "Other" },
+};
+
+export function frameReasonLabels(): Record<FrameReasonKind, string> {
+  return FRAME_REASON_LABEL[getLang()];
+}
+
+/* ---------------- Due-date forecast （期日予報） ---------------- */
+
+export interface PackForecast {
+  /** Remaining buckets: unfinished-task estimates + unbroken frame. */
+  remaining: number;
+  /** Unfinished (pool/assigned, non-interruption) tasks at re ?? pre. */
+  taskRemaining: number;
+  /** Frame not yet broken into live tasks (max(0, frame - live sum)). */
+  unbroken: number;
+  /** Everyone on the roster (leaders included): the team. */
+  memberCount: number;
+  /** Nominal team capacity per working day (1 bucket per member). */
+  dailyCapacity: number;
+  /** Working days needed at exception-adjusted capacity; null if never. */
+  workingDays: number | null;
+  /** Forecast landing date; null when capacity never covers remaining. */
+  landingDate: string | null;
+  dueDate: string | null;
+  /** dueDate - landingDate in calendar days; negative = forecast late. */
+  diffDays: number | null;
+  /** No remaining work (pack finished, or nothing left to break down). */
+  complete: boolean;
+}
+
+/**
+ * Landing forecast for one pack: remaining buckets divided by the
+ * team's daily capacity, walked forward over working days.
+ *
+ * - Remaining = unfinished tasks (re-estimate if set, else
+ *   pre-estimate) + the part of the frame not yet broken into tasks,
+ *   so an unbroken pack still forecasts from its frame. A pack whose
+ *   tasks are all done/closed has nothing remaining.
+ * - Capacity = sum of every member's daily capacity (1 normally;
+ *   exception days 0 / 0.5 from dayBuckets are honored per date), and
+ *   non-working days (weekends / calendar overrides) are skipped.
+ * - Assumption, shown with the number: the whole team's capacity goes
+ *   to this pack, starting today at full capacity. Other packs and
+ *   today's partial progress are not deducted — this is an optimistic
+ *   bound for "can this pack land by its due date at all", not a
+ *   resource-leveled schedule.
+ */
+export function packForecast(state: State, group: Group, today: string): PackForecast {
+  const tasks = state.tasks.filter((t) => t.groupId === group.id);
+  const finished =
+    tasks.length > 0 && tasks.every((t) => t.status === "done" || t.status === "closed");
+  const taskRemaining = tasks
+    .filter(
+      (t) => !t.interruption && t.status !== "done" && t.status !== "closed",
+    )
+    .reduce((sum, t) => sum + (t.reEstimate ?? t.preEstimate ?? 0), 0);
+  const unbroken = finished
+    ? 0
+    : Math.max(0, group.frame - groupFrameSum(state.tasks, group.id));
+  const remaining = finished ? 0 : taskRemaining + unbroken;
+  const memberCount = state.members.length;
+  const dailyCapacity = memberCount;
+  let workingDays: number | null = null;
+  let landingDate: string | null = null;
+  if (remaining <= 0) {
+    workingDays = 0;
+    landingDate = today;
+  } else if (memberCount > 0) {
+    let accumulated = 0;
+    let days = 0;
+    for (let i = 0; i < 730; i++) {
+      const date = shiftDate(today, i);
+      if (!isWorkingDay(state.calendarDays, date)) continue;
+      const capacity = state.members.reduce(
+        (sum, m) => sum + capacityFor(state, m.id, date),
+        0,
+      );
+      if (capacity <= 0) continue;
+      days += 1;
+      accumulated += capacity;
+      if (accumulated >= remaining - 1e-9) {
+        workingDays = days;
+        landingDate = date;
+        break;
+      }
+    }
+  }
+  return {
+    remaining,
+    taskRemaining,
+    unbroken,
+    memberCount,
+    dailyCapacity,
+    workingDays,
+    landingDate,
+    dueDate: group.dueDate,
+    diffDays:
+      group.dueDate != null && landingDate != null
+        ? dayNumber(group.dueDate) - dayNumber(landingDate)
+        : null,
+    complete: remaining <= 0,
+  };
+}
+
+/* ---------------- Rework （手戻り） ---------------- */
+
+/** Rework records against one original task, oldest first. */
+export function reworkOfTask(state: State, taskId: number): Rework[] {
+  return state.reworkRecords
+    .filter((r) => r.taskId === taskId)
+    .sort((a, b) => a.id - b.id);
+}
+
+export interface ReworkStats {
+  reworkActual: number;
+  /** Finished-task actuals in scope + rework actuals. */
+  totalActual: number;
+  /** reworkActual / totalActual; null when no actuals yet. */
+  rate: number | null;
+  count: number;
+}
+
+/**
+ * Rework rate in one scope (a project, or one pack when groupId is
+ * given): rework actuals divided by total actuals, where the total
+ * includes the rework itself — the same shape as the interruption
+ * rate. Rework is excluded from EVM (see evmOfTasks); this rate is
+ * how its cost stays visible.
+ */
+export function reworkStats(
+  state: State,
+  scope: { projectId: number; groupId?: number },
+): ReworkStats {
+  const records = state.reworkRecords.filter(
+    (r) =>
+      r.projectId === scope.projectId &&
+      (scope.groupId === undefined || r.groupId === scope.groupId),
+  );
+  const reworkActual = records.reduce((sum, r) => sum + r.actual, 0);
+  const taskActual = state.tasks
+    .filter(
+      (t) =>
+        t.projectId === scope.projectId &&
+        (scope.groupId === undefined || t.groupId === scope.groupId) &&
+        (t.status === "done" || t.status === "closed") &&
+        t.actual != null,
+    )
+    .reduce((sum, t) => sum + (t.actual ?? 0), 0);
+  const totalActual = taskActual + reworkActual;
+  return {
+    reworkActual,
+    totalActual,
+    rate: totalActual > 0 ? reworkActual / totalActual : null,
+    count: records.length,
+  };
+}
+
+/* ---------------- Approval stagnation （承認滞留） ---------------- */
+
+/**
+ * Days the current round of an approval request has been waiting for a
+ * decision, as of `today`; null when not pending. Counted from the
+ * latest round's submission (resubmission restarts the clock); legacy
+ * requests without rounds count from their creation.
+ */
+export function approvalPendingDays(
+  state: State,
+  approval: Approval,
+  today: string,
+): number | null {
+  if (approval.status !== "pending") return null;
+  const rounds = roundsOf(state, approval.id);
+  const submitted = rounds.length > 0
+    ? (rounds[rounds.length - 1]?.submittedAt ?? approval.createdAt)
+    : approval.createdAt;
+  return Math.max(0, dayNumber(today) - dayNumber(submitted.slice(0, 10)));
 }

@@ -18,6 +18,7 @@ import type { Actions } from "../../server/src/actions";
 import { actionFields } from "./fields";
 import { useLang } from "./i18n";
 import {
+approvalPendingDays,
 dayKind,
 dayNumber,
 difficultyLabels,
@@ -26,12 +27,16 @@ fmtDateTime,
 fmtRatio,
 interruptionStats,
 memberAccuracy,
+packForecast,
 packSlackDays,
 poolAgeDays,
 progressStatusLabels,
 waitingDays,
 projectEvm,
 graduatedFrom,
+reworkOfTask,
+reworkStats,
+skillMatch,
 roundsOf,
 shiftDate,
 statusLabels,
@@ -45,6 +50,7 @@ type Alert,
 type Approval,
 type CalendarDay,
 type GanttRow,
+type Group,
 type ProgressStatus,
 type State,
 type Task,
@@ -185,6 +191,11 @@ export function TaskMeta(props: { task: Task }) {
       {t.interruption ? (
         <span className="ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--danger)]">
           {tr("common.interruptionBadge")}
+        </span>
+      ) : null}
+      {t.requiredSkills.length > 0 ? (
+        <span className="ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--dim)]">
+          {tr("common.skillTags", { tags: t.requiredSkills.join(", ") })}
         </span>
       ) : null}
     </span>
@@ -433,7 +444,297 @@ export function EvmPanel(props: { state: State; projectId: number }) {
         tasks={props.state.tasks.filter((x) => x.projectId === props.projectId)}
         month={todayStr().slice(0, 7)}
       />
+      <ReworkRateLine state={props.state} projectId={props.projectId} />
     </div>
+  );
+}
+
+/* ---------------- Skills / forecast / rework / approval age ---------------- */
+
+/** Free-form skill tag input (comma-separated text; parsed on submit). */
+export function SkillsInput(props: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  name?: string;
+}) {
+  const { t } = useLang();
+  return (
+    <label className="block">
+      <span className="text-xs text-[var(--dim)]">{props.label}</span>
+      <input
+        name={props.name}
+        aria-label={props.label}
+        className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+        placeholder={t("common.skillsPh")}
+      />
+    </label>
+  );
+}
+
+/** Held-skill tags of a member, as one badge. Nothing when empty. */
+export function SkillTagsBadge(props: { skills: string[] }) {
+  const { t } = useLang();
+  if (props.skills.length === 0) return null;
+  return (
+    <span className="rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--dim)]">
+      {t("common.skillTags", { tags: props.skills.join(", ") })}
+    </span>
+  );
+}
+
+/**
+ * How a task's required skills match the pulling member's held skills:
+ * full match / partial (with what's missing). Nothing when the task
+ * requires no skill or nothing matches — ordering already reflects it,
+ * and choice stays free either way.
+ */
+export function SkillMatchBadge(props: { required: string[]; held: string[] }) {
+  const { t } = useLang();
+  const m = skillMatch(props.required, props.held);
+  if (m.total === 0 || m.matched === 0) return null;
+  return (
+    <span className="ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--ok)]">
+      {m.matched === m.total
+        ? t("common.skillMatchFull")
+        : t("common.skillMatchPartial", { missing: m.missing.join(", ") })}
+    </span>
+  );
+}
+
+/**
+ * Due-date forecast for one pack: landing date, signed difference to
+ * the due date (red when negative), and the calculation basis.
+ */
+export function ForecastLine(props: { state: State; group: Group }) {
+  const { t } = useLang();
+  const f = packForecast(props.state, props.group, todayStr());
+  if (f.complete) {
+    return <p className="mt-1 text-xs text-[var(--dim)]">{t("common.forecastDone")}</p>;
+  }
+  if (f.landingDate == null || f.workingDays == null) {
+    return (
+      <p className="mt-1 text-xs font-bold text-[var(--danger)]">
+        {t("common.forecastNoCapacity")}
+      </p>
+    );
+  }
+  const late = f.diffDays != null && f.diffDays < 0;
+  const diffText =
+    f.diffDays == null ? "" : f.diffDays > 0 ? `+${f.diffDays}` : String(f.diffDays);
+  return (
+    <div className="mt-1">
+      <p className={`num text-sm ${late ? "font-bold text-[var(--danger)]" : "text-[var(--text)]"}`}>
+        {f.dueDate != null
+          ? t("common.forecastLine", { date: f.landingDate, diff: diffText })
+          : t("common.forecastNoDue", { date: f.landingDate })}
+      </p>
+      <p className="num text-xs text-[var(--dim)]">
+        {t("common.forecastBasis", {
+          remaining: fmtB(f.remaining),
+          task: fmtB(f.taskRemaining),
+          unbroken: fmtB(f.unbroken),
+          daily: fmtB(f.dailyCapacity),
+          members: f.memberCount,
+          days: f.workingDays,
+        })}
+      </p>
+    </div>
+  );
+}
+
+/** Rework rate (rework actuals / total actuals) for a project or pack. */
+export function ReworkRateLine(props: {
+  state: State;
+  projectId: number;
+  groupId?: number;
+}) {
+  const { t } = useLang();
+  const stats = reworkStats(props.state, {
+    projectId: props.projectId,
+    groupId: props.groupId,
+  });
+  return (
+    <p className="num mt-1 text-xs text-[var(--dim)]">
+      {stats.rate == null
+        ? t("common.reworkRateNone")
+        : t("common.reworkRate", {
+            pct: Math.round(stats.rate * 100),
+            rework: fmtB(stats.reworkActual),
+            total: fmtB(stats.totalActual),
+            n: stats.count,
+          })}
+    </p>
+  );
+}
+
+/** Rework records against one task; leaders can delete a mis-record. */
+export function ReworkLines(props: {
+  state: State;
+  taskId: number;
+  canDelete?: boolean;
+}) {
+  const { t } = useLang();
+  const qc = useQueryClient();
+  const [err, setErr] = useState<string | null>(null);
+  const del = useMutation({
+    mutationFn: async (id: number) => await api.deleteRework({ id }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["state"] }),
+    onError: (e) => setErr(e.message),
+  });
+  const records = reworkOfTask(props.state, props.taskId);
+  if (records.length === 0) return null;
+  return (
+    <div className="mt-1">
+      <ul className="space-y-0.5">
+        {records.map((r) => (
+          <li key={r.id} className="num text-xs text-[var(--danger)]">
+            {t("common.reworkLine", {
+              actual: fmtB(r.actual),
+              date: r.date,
+              reason: r.reason,
+            })}
+            {props.canDelete ? (
+              <button
+                type="button"
+                aria-label={`${t("common.delete")}: ${r.reason}`}
+                className="ml-2 min-h-[44px] px-2 text-xs text-[var(--danger)] underline"
+                disabled={del.isPending}
+                onClick={() => del.mutate(r.id)}
+              >
+                {t("common.delete")}
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <ErrText text={err} />
+    </div>
+  );
+}
+
+/**
+ * Records rework against a completed task: pick the original task,
+ * give the reason it came back and the actual buckets. Scope:
+ * projectId limits the task list to one project; onlyMine limits it
+ * to tasks the member completed themselves.
+ */
+export function ReworkRecordForm(props: {
+  state: State;
+  memberId: number;
+  projectId?: number;
+  onlyMine?: boolean;
+  date?: string;
+}) {
+  const { t } = useLang();
+  const qc = useQueryClient();
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [taskId, setTaskId] = useState("");
+  const [reason, setReason] = useState("");
+  const [actual, setActual] = useState("0.5");
+  const doneTasks = props.state.tasks
+    .filter(
+      (x) =>
+        x.status === "done" &&
+        !x.interruption &&
+        (props.projectId === undefined || x.projectId === props.projectId) &&
+        (!props.onlyMine || x.assigneeId === props.memberId),
+    )
+    .slice()
+    .reverse();
+  const record = useMutation({
+    mutationFn: async () =>
+      await api.recordRework({
+        taskId: Number(taskId),
+        reason: reason.trim(),
+        actual: Number(actual),
+        date: props.date ?? todayStr(),
+        memberId: props.memberId,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["state"] });
+      setReason("");
+      setMsg(t("common.reworkRecorded"));
+    },
+    onError: (e) => setErr(e.message),
+  });
+  if (doneTasks.length === 0) {
+    return <p className="mt-1 text-sm text-[var(--dim)]">{t("common.reworkNone")}</p>;
+  }
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block col-span-2">
+          <span className="text-xs text-[var(--dim)]">{t("common.reworkTask")}</span>
+          <select
+            {...FIELDS.recordRework.taskId}
+            aria-label={t("common.reworkTask")}
+            className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            value={taskId}
+            onChange={(e) => setTaskId(e.target.value)}
+          >
+            <option value="">{t("common.none")}</option>
+            {doneTasks.map((x) => (
+              <option key={x.id} value={String(x.id)}>
+                {x.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="text-xs text-[var(--dim)]">{t("common.reworkReason")}</span>
+          <input
+            {...FIELDS.recordRework.reason}
+            aria-label={t("common.reworkReason")}
+            className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder={t("common.reworkReasonPh")}
+          />
+        </label>
+        <BucketSelect
+          label={t("common.reworkActual")}
+          value={actual}
+          onChange={setActual}
+          options={[0.5, 1, 1.5, 2, 2.5, 3]}
+        />
+      </div>
+      {msg ? <p className="mt-2 text-sm text-[var(--ok)]">{msg}</p> : null}
+      <ErrText text={err} />
+      <button
+        type="button"
+        className="mt-2 min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
+        disabled={!taskId || !reason.trim() || record.isPending}
+        onClick={() => {
+          setMsg(null);
+          record.mutate();
+        }}
+      >
+        {t("common.reworkRecord")}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Days an approval request has been waiting for a decision; red after
+ * 3 days (same threshold as the alert). Nothing when not pending.
+ */
+export function ApprovalWaitingBadge(props: { state: State; approval: Approval }) {
+  const { t } = useLang();
+  const days = approvalPendingDays(props.state, props.approval, todayStr());
+  if (days == null) return null;
+  return (
+    <span
+      className={`ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold ${
+        days > 3 ? "text-[var(--danger)]" : "text-[var(--dim)]"
+      }`}
+    >
+      {t("common.approvalWaiting", { days })}
+    </span>
   );
 }
 

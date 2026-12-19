@@ -34,6 +34,10 @@ export const members = sqliteTable("members", {
   // The hash is never returned to clients; getState exposes only a
   // hasPassword boolean.
   passwordHash: text("password_hash"),
+  // Free-form skill tags the member holds, stored as a JSON array of
+  // strings (e.g. ["React","SQL"]). Null = none recorded. Used only to
+  // order the pull pool toward matching work; never to restrict choice.
+  skills: text("skills"),
   createdAt: createdAt(),
 });
 
@@ -86,6 +90,9 @@ export const tasks = sqliteTable("tasks", {
   // count as done (the 0/100 EV rule needs a shared definition of
   // "done"). Free text, multi-line; null = unset.
   completionCriteria: text("completion_criteria"),
+  // Free-form required-skill tags, JSON array of strings like
+  // members.skills. Null = no particular skill required.
+  requiredSkills: text("required_skills"),
   volume: text("volume", { enum: ["small", "medium", "large"] }).notNull(),
   difficulty: text("difficulty", { enum: ["low", "medium", "high"] })
     .notNull(),
@@ -210,6 +217,9 @@ export const approvalRequests = sqliteTable("approval_requests", {
   // Proposed completion criteria for kind=task; carried onto the task
   // when the request is approved. Null for kind=uncertain / unset.
   completionCriteria: text("completion_criteria"),
+  // Proposed required-skill tags for kind=task (JSON array); carried
+  // onto the task when the request is approved.
+  requiredSkills: text("required_skills"),
   volume: text("volume", { enum: ["small", "medium", "large"] }),
   difficulty: text("difficulty", { enum: ["low", "medium", "high"] }),
   // For kind=task: proposed pre-estimate. For kind=uncertain: proposed budget.
@@ -248,7 +258,12 @@ export const approvalRounds = sqliteTable("approval_rounds", {
 });
 
 // Append-only history of a pack's frame (total-bucket baseline)
-// changes: old -> new, who, when, and an optional reason comment.
+// changes: old -> new, who, when, a reason kind and a reason comment.
+// The kind separates scope growth (the deliverable itself grew — the
+// baseline legitimately moves) from estimate overrun (the same scope
+// costs more than estimated — a signal, not a scope change) and other.
+// Both kind and comment are required for new changes (enforced in
+// updateGroup); rows recorded before the kind existed have it null.
 // Lets the team trace how the EVM baseline moved. Packs created before
 // this table (or never changed) simply have no rows — their current
 // frame is the initial value.
@@ -260,6 +275,9 @@ export const packFrameChanges = sqliteTable("pack_frame_changes", {
   oldFrame: real("old_frame").notNull(),
   newFrame: real("new_frame").notNull(),
   changedById: integer("changed_by_id").references(() => members.id),
+  reasonKind: text("reason_kind", {
+    enum: ["scope", "overrun", "other"],
+  }),
   comment: text("comment"),
   createdAt: createdAt(),
 });
@@ -275,4 +293,36 @@ export const calendarDays = sqliteTable("calendar_days", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   date: text("date").notNull(), // "YYYY-MM-DD"
   kind: text("kind", { enum: ["holiday", "dayoff", "working"] }).notNull(),
+});
+
+// Rework: work that came back after a task was completed (review
+// bounce, defect found later, acceptance failure...). Recorded after
+// the fact against the ORIGINAL task, with the reason and the actual
+// buckets the rework took — like interruption work, there is no
+// estimate. Judgment (same as interruption / LOE): rework is EXCLUDED
+// from EVM. Rationale: the original task already earned its EV under
+// the 0/100 rule; folding rework into AC would silently rewrite CPI
+// for work whose estimate never covered the bounce, and re-opening EV
+// would break the 0/100 rule. Instead the cost is surfaced as a rate —
+// rework actuals / total actuals, per project and per pack — so a
+// rising bounce cost is visible as its own signal (quality of the
+// definition of done) rather than smeared into estimate accuracy.
+// projectId/groupId are snapshotted from the original task at record
+// time so pack/project rates stay stable if the task later moves.
+export const reworkRecords = sqliteTable("rework_records", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  taskId: integer("task_id")
+    .notNull()
+    .references(() => tasks.id),
+  projectId: integer("project_id")
+    .notNull()
+    .references(() => projects.id),
+  groupId: integer("group_id").references(() => bucketGroups.id),
+  // Why the work came back (required, free text).
+  reason: text("reason").notNull(),
+  // Actual buckets the rework took, in 0.5 steps.
+  actual: real("actual").notNull(),
+  date: text("date").notNull(), // "YYYY-MM-DD" the rework was done
+  memberId: integer("member_id").references(() => members.id),
+  createdAt: createdAt(),
 });

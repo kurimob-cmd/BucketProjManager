@@ -108,6 +108,32 @@ const commonJa = {
   "common.packSlack": "期日の余裕 {days}日",
   "common.interruptionRate": "{month} 割り込み率 {pct}%（割り込み {inter} ／ 総実績 {total}）",
   "common.interruptionRateNone": "{month} 割り込み率 —（実績なし）",
+  "common.skillsLabel": "保有スキル（任意・カンマ区切り）",
+  "common.skillsPh": "例：React, SQL, 設計",
+  "common.requiredSkills": "必要スキル（任意・カンマ区切り）",
+  "common.skillTags": "スキル：{tags}",
+  "common.skillMatchFull": "スキル一致",
+  "common.skillMatchPartial": "スキル一部一致（不足：{missing}）",
+  "common.reworkRate": "手戻り率 {pct}%（手戻り {rework} ／ 総実績 {total}・{n}件）",
+  "common.reworkRateNone": "手戻り率 —（実績なし）",
+  "common.approvalWaiting": "承認待ち {days}日",
+  "common.forecastLine": "着地見込み {date}（期日との差 {diff}日）",
+  "common.forecastNoDue": "着地見込み {date}（期日なし）",
+  "common.forecastBasis":
+    "根拠：残り {remaining}（未完了タスク {task}＋未分解の枠 {unbroken}）÷ チーム容量 約{daily}/日（{members}人・例外日と非勤務日を考慮）≒ {days}営業日。全員の容量をこのパックに充てる前提です",
+  "common.forecastDone": "残り作業なし（着地済み）",
+  "common.forecastNoCapacity": "着地見込みは計算できません（メンバー未登録、または容量がありません）",
+  "common.reworkSection": "手戻りを記録",
+  "common.reworkNote":
+    "完了後に戻ってきた作業を、元タスクに紐付けて理由と実績だけ記録します。EVMには入れず、手戻り率で見ます。",
+  "common.reworkTask": "元の完了タスク",
+  "common.reworkReason": "戻ってきた理由",
+  "common.reworkReasonPh": "例：レビュー指摘で修正",
+  "common.reworkActual": "手戻り実績（バケット）",
+  "common.reworkRecord": "手戻りとして記録",
+  "common.reworkRecorded": "手戻りを記録しました",
+  "common.reworkNone": "記録できる完了タスクがありません。",
+  "common.reworkLine": "手戻り {actual}（{date}）：{reason}",
 } as const;
 
 const commonEn: Record<keyof typeof commonJa, string> = {
@@ -161,6 +187,32 @@ const commonEn: Record<keyof typeof commonJa, string> = {
   "common.packSlack": "Slack {days}d",
   "common.interruptionRate": "{month} interruption rate {pct}% (interruption {inter} / total {total})",
   "common.interruptionRateNone": "{month} interruption rate — (no actuals)",
+  "common.skillsLabel": "Held skills (optional, comma-separated)",
+  "common.skillsPh": "e.g. React, SQL, design",
+  "common.requiredSkills": "Required skills (optional, comma-separated)",
+  "common.skillTags": "Skills: {tags}",
+  "common.skillMatchFull": "Skill match",
+  "common.skillMatchPartial": "Partial skill match (missing: {missing})",
+  "common.reworkRate": "Rework rate {pct}% (rework {rework} / total {total}, {n} records)",
+  "common.reworkRateNone": "Rework rate — (no actuals)",
+  "common.approvalWaiting": "Awaiting approval {days}d",
+  "common.forecastLine": "Forecast landing {date} ({diff}d vs due date)",
+  "common.forecastNoDue": "Forecast landing {date} (no due date)",
+  "common.forecastBasis":
+    "Basis: remaining {remaining} (unfinished tasks {task} + unbroken frame {unbroken}) / team capacity ~{daily}/day ({members} people, exception days and non-working days considered) ≈ {days} working days. Assumes the whole team's capacity goes to this pack",
+  "common.forecastDone": "No work remaining (landed)",
+  "common.forecastNoCapacity": "Cannot forecast landing (no members, or no capacity)",
+  "common.reworkSection": "Record rework",
+  "common.reworkNote":
+    "Work that came back after completion, recorded against the original task with just the reason and actuals. Excluded from EVM; tracked via the rework rate.",
+  "common.reworkTask": "Original completed task",
+  "common.reworkReason": "Why it came back",
+  "common.reworkReasonPh": "e.g. fix from review comments",
+  "common.reworkActual": "Rework actual (buckets)",
+  "common.reworkRecord": "Record as rework",
+  "common.reworkRecorded": "Rework recorded",
+  "common.reworkNone": "No completed task to record against.",
+  "common.reworkLine": "Rework {actual} ({date}): {reason}",
 };
 
 /* ---------------- app shell ---------------- */
@@ -410,6 +462,7 @@ const libJa = {
   "lib.subPredecessor": "先行 {title}",
   "lib.subInitial": "事前 {v}",
   "lib.packSub": "EV {ev}／枠 {frame} ・ {pct}%",
+  "lib.alertApproval": "「{title}」は承認待ちで{days}日経過しています（3日超）",
 } as const;
 
 const libEn: Record<keyof typeof libJa, string> = {
@@ -425,6 +478,7 @@ const libEn: Record<keyof typeof libJa, string> = {
   "lib.subPredecessor": "Predecessor: {title}",
   "lib.subInitial": "Initial {v}",
   "lib.packSub": "EV {ev} / Frame {frame} · {pct}%",
+  "lib.alertApproval": "\"{title}\" has been awaiting approval for {days} days (over 3)",
 };
 
 /* ---------------- leader views ---------------- */
@@ -462,7 +516,7 @@ const leaderJa = {
   "leader.predPackAria": "先行パック",
   "leader.frameReasonAria": "枠の変更理由",
   "leader.changerAria": "変更者",
-  "leader.frameReason": "枠の変更理由（枠を変える場合・任意）",
+  "leader.frameReason": "枠の変更コメント（枠を変える場合は必須）",
   "leader.frameReasonPh": "例：中身の合計が枠を超えたため",
   "leader.changer": "変更者（枠の変更履歴用）",
   "leader.deletePack": "パックを削除（タスクはプールへ）",
@@ -564,6 +618,11 @@ const leaderJa = {
   "leader.weekMember": "メンバー",
   "leader.weekTotal": "合計",
   "leader.weekEmpty": "メンバーがまだいません。",
+  "leader.frameReasonKind": "理由区分（枠を変える場合は必須）",
+  "leader.frameReasonKindAria": "枠変更の理由区分",
+  "leader.frameReasonSelect": "選択してください",
+  "leader.frameChangeReason": "理由区分：{kind}",
+  "leader.memberEdit": "メンバーを編集",
 } as const;
 
 const leaderEn: Record<keyof typeof leaderJa, string> = {
@@ -599,7 +658,7 @@ const leaderEn: Record<keyof typeof leaderJa, string> = {
   "leader.predPackAria": "Predecessor pack",
   "leader.frameReasonAria": "Reason for frame change",
   "leader.changerAria": "Changed by",
-  "leader.frameReason": "Reason for frame change (optional, when changing the frame)",
+  "leader.frameReason": "Frame-change comment (required when changing the frame)",
   "leader.frameReasonPh": "e.g. Contents total exceeded the frame",
   "leader.changer": "Changed by (for frame history)",
   "leader.deletePack": "Delete pack (tasks move to the pool)",
@@ -701,6 +760,11 @@ const leaderEn: Record<keyof typeof leaderJa, string> = {
   "leader.weekMember": "Member",
   "leader.weekTotal": "Total",
   "leader.weekEmpty": "No members yet.",
+  "leader.frameReasonKind": "Reason kind (required when changing the frame)",
+  "leader.frameReasonKindAria": "Frame-change reason kind",
+  "leader.frameReasonSelect": "Please select",
+  "leader.frameChangeReason": "Reason: {kind}",
+  "leader.memberEdit": "Edit member",
 };
 
 /* ---------------- member views ---------------- */
@@ -746,7 +810,8 @@ const memberJa = {
   "member.myUncertain": "担当中の不確実作業（予算制）",
   "member.recordConsumption": "消費を記録",
   "member.pullSection": "プールから引く",
-  "member.poolNote": "「先行待ち」と付いたタスクは、先行タスクが完了してから着手する順番です。",
+  "member.poolNote":
+    "自分の保有スキルに合うタスクを優先して並べています（選ぶ自由は残ります）。「先行待ち」と付いたタスクは、先行タスクが完了してから着手する順番です。",
   "member.poolEmptyLong":
     "プールにタスクがありません。リーダーが用意するのを待つか、下の申請から追加を依頼できます。",
   "member.requestSection": "タスク追加を申請（リーダー承認制）",
@@ -814,7 +879,8 @@ const memberEn: Record<keyof typeof memberJa, string> = {
   "member.myUncertain": "My uncertain work in progress (budget-based)",
   "member.recordConsumption": "Record consumption",
   "member.pullSection": "Pull from the pool",
-  "member.poolNote": "Tasks marked as waiting on a predecessor are started once their predecessor task is complete.",
+  "member.poolNote":
+    "Tasks matching your held skills come first (choice stays free). Tasks marked as waiting on a predecessor are started once their predecessor task is complete.",
   "member.poolEmptyLong":
     "The pool has no tasks. Wait for the leader to add some, or request an addition below.",
   "member.requestSection": "Request an addition (leader approval required)",

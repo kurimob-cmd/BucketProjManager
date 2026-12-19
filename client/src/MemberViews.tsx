@@ -14,6 +14,7 @@ dayUsed,
 fmtB,
 isWorkingDay,
 orderPoolForPull,
+parseSkillsInput,
 taskReadiness,
 shiftDate,
 todayStr,
@@ -28,6 +29,7 @@ import {
 ACTUAL_OPTIONS,
 AccuracyChart,
 ApprovalHistory,
+ApprovalWaitingBadge,
 BUDGET_OPTIONS,
 BucketSelect,
 Card,
@@ -39,7 +41,10 @@ GraduatedFromLine,
 InterruptionRateLine,
 PoolBadges,
 REESTIMATE_OPTIONS,
+ReworkRecordForm,
 Section,
+SkillMatchBadge,
+SkillsInput,
 TaskMeta,
 TaskReadinessBadge,
 UncertainDecision,
@@ -151,7 +156,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
             </div>
             <button
               type="button"
-              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
               disabled={complete.isPending}
               onClick={() => complete.mutate()}
             >
@@ -205,7 +210,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
               </label>
               <button
                 type="button"
-                className="min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                className="min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
                 disabled={!waitingFor.trim() || markWaiting.isPending}
                 onClick={() => markWaiting.mutate()}
               >
@@ -255,7 +260,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
               </div>
               <button
                 type="button"
-                className="mt-2 rounded-md bg-[var(--danger)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                className="mt-2 rounded-md bg-[var(--danger)] px-4 py-2 text-sm font-bold text-[var(--on-danger)] disabled:opacity-50"
                 disabled={close.isPending || (withFollow && !followTitle.trim())}
                 onClick={() => close.mutate()}
               >
@@ -270,7 +275,13 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
   );
 }
 
-function PoolRow(props: { state: State; task: Task; memberId: number; date: string }) {
+function PoolRow(props: {
+  state: State;
+  task: Task;
+  memberId: number;
+  date: string;
+  heldSkills: string[];
+}) {
   const { t: tr } = useLang();
   const refresh = useRefresh();
   const t = props.task;
@@ -302,6 +313,7 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
         </span>
       </div>
       <TaskMeta task={t} />
+      <SkillMatchBadge required={t.requiredSkills} held={props.heldSkills} />
       <TaskReadinessBadge state={props.state} task={t} />
       <WaitingBadge task={t} />
       <PoolBadges state={props.state} task={t} />
@@ -321,7 +333,7 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
         </div>
         <button
           type="button"
-          className="min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          className="min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
           disabled={
             pull.isPending ||
             t.waitingSince != null ||
@@ -353,6 +365,7 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
   const [difficulty, setDifficulty] = useState<string>(a.difficulty ?? "medium");
   const [buckets, setBuckets] = useState(a.buckets != null ? String(a.buckets) : "0.5");
   const [criteria, setCriteria] = useState(a.completionCriteria ?? "");
+  const [skills, setSkills] = useState(a.requiredSkills.join(", "));
   const [comment, setComment] = useState("");
   const resubmit = useMutation({
     mutationFn: async () =>
@@ -364,6 +377,7 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
         buckets: Number(buckets),
         completionCriteria:
           a.kind === "task" ? (criteria.trim() === "" ? null : criteria.trim()) : null,
+        requiredSkills: a.kind === "task" ? parseSkillsInput(skills) : null,
         comment: comment.trim() === "" ? null : comment.trim(),
         requestedById: props.me.id,
       }),
@@ -413,6 +427,16 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
           options={a.kind === "task" ? ESTIMATE_OPTIONS : BUDGET_OPTIONS}
         />
         {a.kind === "task" ? (
+          <div className="col-span-2">
+            <SkillsInput
+              label={t("common.requiredSkills")}
+              value={skills}
+              onChange={setSkills}
+              name={FIELDS.resubmitApproval.requiredSkills.name}
+            />
+          </div>
+        ) : null}
+        {a.kind === "task" ? (
           <label className="block col-span-2">
             <span className="text-xs text-[var(--dim)]">{t("common.completionCriteria")}</span>
             <textarea
@@ -443,7 +467,7 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
       <div className="mt-2 flex gap-2">
         <button
           type="button"
-          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
           disabled={!title.trim() || resubmit.isPending}
           onClick={() => {
             if (!title.trim()) {
@@ -483,6 +507,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
     props.state,
     props.state.tasks.filter((t) => t.status === "pool"),
     todayStr(),
+    props.me.skills,
   );
   const myUncertain = props.state.uncertainWorks.filter(
     (u) => u.assigneeId === props.me.id && u.status === "active",
@@ -515,6 +540,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
   const [reqDifficulty, setReqDifficulty] = useState("medium");
   const [reqBuckets, setReqBuckets] = useState("0.5");
   const [reqCriteria, setReqCriteria] = useState("");
+  const [reqSkills, setReqSkills] = useState("");
   const [reqComment, setReqComment] = useState("");
   const [reqMsg, setReqMsg] = useState<string | null>(null);
   const reqGroups = props.state.groups.filter((g) => g.projectId === Number(reqProject));
@@ -530,6 +556,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
         buckets: Number(reqBuckets),
         completionCriteria:
           reqKind === "task" ? (reqCriteria.trim() === "" ? null : reqCriteria.trim()) : null,
+        requiredSkills: reqKind === "task" ? parseSkillsInput(reqSkills) : null,
         requestedById: props.me.id,
         comment: reqComment.trim() === "" ? null : reqComment.trim(),
       }),
@@ -537,6 +564,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
       refresh();
       setReqTitle("");
       setReqCriteria("");
+      setReqSkills("");
       setReqComment("");
       setReqMsg(t("member.requestSent"));
     },
@@ -633,7 +661,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
                   aria-pressed={selected}
                   className={`rounded-md border px-0.5 py-1 text-center ${
                     selected
-                      ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]"
                       : nonWorking
                         ? "border-transparent bg-[var(--surface-alt)] text-[var(--dim)]"
                         : "border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
@@ -643,7 +671,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
                   <span className="block text-[10px] leading-tight">
                     {weekdayShort(d)}
                     {isToday ? (
-                      <span className={selected ? "text-white" : "text-[var(--danger)]"}> ●</span>
+                      <span className={selected ? "text-[var(--on-accent)]" : "text-[var(--danger)]"}> ●</span>
                     ) : null}
                   </span>
                   <span className="num block text-sm font-bold leading-tight">
@@ -692,7 +720,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
                     type="button"
                     className={`num rounded-md px-3 py-1.5 text-sm font-bold ${
                       capacity === c
-                        ? "bg-[var(--accent)] text-white"
+                        ? "bg-[var(--accent)] text-[var(--on-accent)]"
                         : "border border-[var(--border)] text-[var(--text)]"
                     }`}
                     onClick={() => setCap.mutate(c)}
@@ -804,7 +832,14 @@ export function MyBucketView(props: { state: State; me: Member }) {
           ) : (
             <ul className="divide-y divide-[var(--border)]">
               {pool.map((t) => (
-                <PoolRow key={t.id} state={props.state} task={t} memberId={props.me.id} date={date} />
+                <PoolRow
+                  key={t.id}
+                  state={props.state}
+                  task={t}
+                  memberId={props.me.id}
+                  date={date}
+                  heldSkills={props.me.skills}
+                />
               ))}
             </ul>
           )}
@@ -854,12 +889,26 @@ export function MyBucketView(props: { state: State; me: Member }) {
           {intMsg ? <p className="mt-2 text-sm text-[var(--ok)]">{intMsg}</p> : null}
           <button
             type="button"
-            className="mt-2 min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            className="mt-2 min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             disabled={!intTitle.trim() || !intProject || recordInt.isPending}
             onClick={() => recordInt.mutate()}
           >
             {t("member.recordInterruption")}
           </button>
+        </Card>
+      </Section>
+
+      <Section title={t("common.reworkSection")}>
+        <Card>
+          <p className="text-xs text-[var(--dim)]">{t("common.reworkNote")}</p>
+          <div className="mt-2">
+            <ReworkRecordForm
+              state={props.state}
+              memberId={props.me.id}
+              onlyMine={!isLeader}
+              date={date}
+            />
+          </div>
         </Card>
       </Section>
 
@@ -938,6 +987,16 @@ export function MyBucketView(props: { state: State; me: Member }) {
               options={reqKind === "task" ? ESTIMATE_OPTIONS : BUDGET_OPTIONS}
             />
             {reqKind === "task" ? (
+              <div className="col-span-2">
+                <SkillsInput
+                  label={t("common.requiredSkills")}
+                  value={reqSkills}
+                  onChange={setReqSkills}
+                  name={FIELDS.requestAddition.requiredSkills.name}
+                />
+              </div>
+            ) : null}
+            {reqKind === "task" ? (
               <label className="block col-span-2">
                 <span className="text-xs text-[var(--dim)]">{t("common.completionCriteria")}</span>
                 <textarea
@@ -967,7 +1026,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
           {reqMsg ? <p className="mt-2 text-sm text-[var(--ok)]">{reqMsg}</p> : null}
           <button
             type="button"
-            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             disabled={!reqTitle.trim() || !reqProject || sendRequest.isPending}
             onClick={() => {
               if (!reqTitle.trim()) {
@@ -1009,6 +1068,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
                     >
                       {approvalStatusLabels()[a.status]}
                     </span>
+                    <ApprovalWaitingBadge state={props.state} approval={a} />
                   </p>
                   <p className="mt-0.5 text-xs text-[var(--dim)]">
                     {project?.name ?? ""}
@@ -1017,6 +1077,9 @@ export function MyBucketView(props: { state: State; me: Member }) {
                       ? a.kind === "task"
                         ? t("member.metaInitial", { v: fmtB(a.buckets) })
                         : t("member.metaBudget", { v: fmtB(a.buckets) })
+                      : ""}
+                    {a.requiredSkills.length > 0
+                      ? ` / ${t("common.skillTags", { tags: a.requiredSkills.join(", ") })}`
                       : ""}
                   </p>
                   <CriteriaText

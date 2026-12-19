@@ -73,6 +73,7 @@ if (force) {
   await db.delete(schema.approvalRounds);
   await db.delete(schema.approvalRequests);
   await db.delete(schema.packFrameChanges);
+  await db.delete(schema.reworkRecords);
   await db.delete(schema.uncertainEvents);
   await db.delete(schema.uncertainWorks);
   await db.delete(schema.tasks);
@@ -94,17 +95,23 @@ const pid = project!.id;
 
 const DEMO_PASSWORD_HASH = await Bun.password.hash("demo");
 
-async function member(name: string, role: "leader" | "member") {
+async function member(name: string, role: "leader" | "member", skills: string[]) {
   const [row] = await db
     .insert(schema.members)
-    .values({ name, role, passwordHash: DEMO_PASSWORD_HASH, createdAt: BASE })
+    .values({
+      name,
+      role,
+      skills: JSON.stringify(skills),
+      passwordHash: DEMO_PASSWORD_HASH,
+      createdAt: BASE,
+    })
     .returning({ id: schema.members.id });
   return row!.id;
 }
-const sato = await member("佐藤 健", "leader");
-const suzuki = await member("鈴木 葵", "member");
-const takahashi = await member("高橋 蓮", "member");
-const tanaka = await member("田中 美咲", "member");
+const sato = await member("佐藤 健", "leader", ["設計", "レビュー"]);
+const suzuki = await member("鈴木 葵", "member", ["React", "設計"]);
+const takahashi = await member("高橋 蓮", "member", ["SQL", "API"]);
+const tanaka = await member("田中 美咲", "member", ["テスト", "React"]);
 
 /* ---------- packs (finish-to-start chain) ---------- */
 async function pack(
@@ -157,6 +164,7 @@ interface TaskSpec {
   title: string;
   pre: number;
   completionCriteria?: string;
+  requiredSkills?: string[];
   volume?: Vol;
   difficulty?: Dif;
   createdOffset: number;
@@ -169,11 +177,12 @@ interface TaskSpec {
 }
 
 async function addTask(groupId: number | null, spec: TaskSpec) {
-  await db.insert(schema.tasks).values({
+  const [row] = await db.insert(schema.tasks).values({
     projectId: pid,
     groupId,
     title: spec.title,
     completionCriteria: spec.completionCriteria ?? null,
+    requiredSkills: spec.requiredSkills ? JSON.stringify(spec.requiredSkills) : null,
     volume: spec.volume ?? "medium",
     difficulty: spec.difficulty ?? "medium",
     preEstimate: spec.pre,
@@ -185,7 +194,8 @@ async function addTask(groupId: number | null, spec: TaskSpec) {
     completedDate: spec.completedOffset != null ? day(spec.completedOffset) : null,
     priority: 100,
     createdAt: created(spec.createdOffset),
-  });
+  }).returning({ id: schema.tasks.id });
+  return row!.id;
 }
 const done = (
   title: string,
@@ -220,10 +230,14 @@ for (const t of [
 ]) await addTask(g1, t);
 
 // 基本設計 (frame 8) — 2 done (EV 2 = 25%, behind), 1 in progress, rest pool.
-for (const t of [
+const screenDesignTaskId = await addTask(
+  g2,
   done("画面設計（トップ・一覧）", 1.0, suzuki, -4, 1.5, 1.0, -4, { createdOffset: -9 }),
+);
+await addTask(
+  g2,
   done("画面設計（詳細・カート）", 1.0, takahashi, -3, 1.5, 1.5, -2, { createdOffset: -9 }),
-]) await addTask(g2, t);
+);
 await addTask(g2, {
   title: "DB設計（ER図・テーブル定義）",
   completionCriteria: "ER図とテーブル定義書がレビュー承認済みで、マイグレーションが通る",
@@ -237,9 +251,9 @@ await addTask(g2, {
   createdOffset: -9,
 });
 for (const t of [
-  { title: "API設計", pre: 1.0, difficulty: "high" as Dif },
+  { title: "API設計", pre: 1.0, difficulty: "high" as Dif, requiredSkills: ["API", "SQL"] },
   { title: "外部連携方式の検討", pre: 0.5 },
-  { title: "セキュリティ設計", pre: 1.0, difficulty: "high" as Dif },
+  { title: "セキュリティ設計", pre: 1.0, difficulty: "high" as Dif, requiredSkills: ["セキュリティ"] },
   { title: "性能・方式設計", pre: 1.0, difficulty: "high" as Dif },
   { title: "基本設計書レビュー", pre: 1.0 },
   { title: "非機能要件の整理", pre: 0.5 },
@@ -265,7 +279,7 @@ for (const t of [
   { title: "詳細設計（バッチ処理）", pre: 1.0 },
   { title: "エラー設計・例外方針", pre: 0.5 },
   { title: "ログ設計", pre: 0.5 },
-  { title: "テスト観点の整理", pre: 1.0 },
+  { title: "テスト観点の整理", pre: 1.0, requiredSkills: ["テスト"] },
   { title: "詳細設計レビュー", pre: 1.0 },
   { title: "移行設計", pre: 1.0 },
   { title: "運用設計", pre: 1.0 },
@@ -274,8 +288,8 @@ for (const t of [
 
 // 製造・単体テスト (frame 12) — all in the pool.
 for (const t of [
-  { title: "認証機能の実装", pre: 1.0, volume: "large" as Vol, difficulty: "high" as Dif },
-  { title: "商品一覧・検索の実装", pre: 1.0, volume: "large" as Vol },
+  { title: "認証機能の実装", pre: 1.0, volume: "large" as Vol, difficulty: "high" as Dif, requiredSkills: ["API"] },
+  { title: "商品一覧・検索の実装", pre: 1.0, volume: "large" as Vol, requiredSkills: ["React"] },
   { title: "カート・決済の実装", pre: 1.0, volume: "large" as Vol, difficulty: "high" as Dif },
   { title: "管理画面の実装", pre: 1.0, volume: "large" as Vol },
   { title: "バッチ処理の実装", pre: 1.0 },
@@ -339,11 +353,62 @@ await db.insert(schema.dayBuckets).values({
   capacity: 0.5,
 });
 
+/* ---------- frame change / rework / pending approval (demo signals) ---------- */
+// 基本設計's frame grew 7 -> 8 because the deliverable grew (scope),
+// recorded with its reason kind so history separates it from overrun.
+await db.insert(schema.packFrameChanges).values({
+  groupId: g2,
+  oldFrame: 7,
+  newFrame: 8,
+  changedById: sato,
+  reasonKind: "scope",
+  comment: "管理画面の設計がスコープに追加されたため",
+  createdAt: created(-9),
+});
+// One bounce: 画面設計 came back from review. Excluded from EVM, shown
+// in the rework rate.
+await db.insert(schema.reworkRecords).values({
+  taskId: screenDesignTaskId,
+  projectId: pid,
+  groupId: g2,
+  reason: "レビュー指摘で導線を修正",
+  actual: 0.5,
+  date: day(-1),
+  memberId: suzuki,
+  createdAt: created(-1),
+});
+// A request pending for 5 days, so the approval-stagnation badge and
+// alert have something to show.
+const [pendingReq] = await db
+  .insert(schema.approvalRequests)
+  .values({
+    kind: "task",
+    projectId: pid,
+    groupId: g3,
+    title: "アクセシビリティ観点の追加確認",
+    requiredSkills: JSON.stringify(["テスト"]),
+    volume: "medium",
+    difficulty: "medium",
+    buckets: 0.5,
+    requestedById: tanaka,
+    status: "pending",
+    createdAt: created(-5),
+  })
+  .returning({ id: schema.approvalRequests.id });
+await db.insert(schema.approvalRounds).values({
+  requestId: pendingReq!.id,
+  round: 1,
+  comment: "受入条件にアクセシビリティ確認を含めたいです",
+  submittedById: tanaka,
+  submittedAt: created(-5),
+});
+
 console.log("サンプルデータを投入しました:");
 console.log("  プロジェクト: ECサイト リニューアル");
 console.log("  パック: 要件定義 → 基本設計 → 詳細設計 → 製造・単体テスト（先行関係・分類つき）");
 console.log("  メンバー: リーダー1名 + メンバー3名 / タスク: 36件（完了10・進行中11・プール15）");
 console.log("  今週の割当: 基準日の翌日・翌々日に各メンバーへ割当済み（うち1名・1日は容量超過）");
 console.log("  不確実作業: 1件（予算3バケット）");
+console.log("  枠変更履歴（スコープ増）・手戻り1件・承認待ち5日の申請1件・スキルタグつき");
 console.log("  ログイン: 全員パスワード demo でログインできます（例: 佐藤 健 / demo）");
 console.log("サーバーを起動すると、そのままの状態で各画面を確認できます: bun run start");

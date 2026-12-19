@@ -58,6 +58,11 @@ const DOMAIN_TABLES: Array<{ key: string; table: SQLiteTable }> = [
   { key: "approvalRequests", table: schema.approvalRequests },
   { key: "approvalRounds", table: schema.approvalRounds },
   { key: "packFrameChanges", table: schema.packFrameChanges },
+  // Added with rework recording; older export files simply lack this
+  // key and import as no rework history (see parseImport). New columns
+  // on existing tables (skills, reasonKind, ...) are likewise absent
+  // in old files and import as null.
+  { key: "reworkRecords", table: schema.reworkRecords },
   { key: "calendarDays", table: schema.calendarDays },
 ];
 
@@ -66,6 +71,7 @@ const DELETE_ORDER: SQLiteTable[] = [
   schema.sessions,
   schema.approvalRounds,
   schema.packFrameChanges,
+  schema.reworkRecords,
   schema.approvalRequests,
   schema.uncertainEvents,
   schema.uncertainWorks,
@@ -110,6 +116,7 @@ async function buildExport(): Promise<Record<string, unknown>> {
           id: schema.members.id,
           name: schema.members.name,
           role: schema.members.role,
+          skills: schema.members.skills,
           createdAt: schema.members.createdAt,
         })
         .from(schema.members)

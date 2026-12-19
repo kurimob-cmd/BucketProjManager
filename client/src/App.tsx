@@ -9,8 +9,8 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, authApi } from "./api";
 import { useLang } from "./i18n";
-import { computeAlerts, type State } from "./lib";
-import { AlertsBanner, Card, ErrText, FIELDS } from "./ui";
+import { computeAlerts, parseSkillsInput, type State } from "./lib";
+import { AlertsBanner, Card, ErrText, FIELDS, SkillsInput } from "./ui";
 import { ApprovalsView, CalendarView, GroupsView, LightningView, MembersView, ProjectView, WeekView } from "./LeaderViews";
 import { MyBucketView } from "./MemberViews";
 
@@ -35,7 +35,7 @@ function LangToggle() {
   const btn = (active: boolean) =>
     `px-3 py-1.5 text-sm ${
       active
-        ? "bg-[var(--accent)] font-bold text-white"
+        ? "bg-[var(--accent)] font-bold text-[var(--on-accent)]"
         : "text-[var(--text)]"
     }`;
   return (
@@ -65,6 +65,7 @@ function SetupPanel(props: { state: State }) {
   const [projectName, setProjectName] = useState("");
   const [memberName, setMemberName] = useState("");
   const [memberRole, setMemberRole] = useState<"leader" | "member">("leader");
+  const [memberSkills, setMemberSkills] = useState("");
   const addProject = useMutation({
     mutationFn: async () => await api.createProject({ name: projectName.trim() }),
     onSuccess: () => {
@@ -74,10 +75,16 @@ function SetupPanel(props: { state: State }) {
     onError: (e) => setErr(e.message),
   });
   const addMember = useMutation({
-    mutationFn: async () => await api.createMember({ name: memberName.trim(), role: memberRole }),
+    mutationFn: async () =>
+      await api.createMember({
+        name: memberName.trim(),
+        role: memberRole,
+        skills: parseSkillsInput(memberSkills),
+      }),
     onSuccess: () => {
       refresh();
       setMemberName("");
+      setMemberSkills("");
     },
     onError: (e) => setErr(e.message),
   });
@@ -99,7 +106,7 @@ function SetupPanel(props: { state: State }) {
           </label>
           <button
             type="button"
-            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             disabled={!projectName.trim() || addProject.isPending}
             onClick={() => addProject.mutate()}
           >
@@ -132,10 +139,16 @@ function SetupPanel(props: { state: State }) {
                 <option value="member">{t("common.member")}</option>
               </select>
             </label>
+            <SkillsInput
+              label={t("common.skillsLabel")}
+              value={memberSkills}
+              onChange={setMemberSkills}
+              name={FIELDS.createMember.skills.name}
+            />
           </div>
           <button
             type="button"
-            className="mt-2 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            className="mt-2 min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             disabled={!memberName.trim() || addMember.isPending}
             onClick={() => addMember.mutate()}
           >
@@ -227,7 +240,7 @@ function LoginScreen() {
               <ErrText text={err} />
               <button
                 type="button"
-                className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
                 disabled={!selected || !selected.hasPassword || !password || login.isPending}
                 onClick={() => login.mutate()}
               >
@@ -299,7 +312,7 @@ function ChangePasswordPanel(props: { onDone: () => void; onCancel: () => void }
       <div className="mt-3 flex items-center gap-2">
         <button
           type="button"
-          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
           disabled={!current || !next || !confirm || change.isPending}
           onClick={submit}
         >
@@ -513,7 +526,7 @@ export function App() {
             </label>
             <button
               type="button"
-              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
               disabled={!newProjectName.trim() || addProject.isPending}
               onClick={() => addProject.mutate()}
             >
@@ -548,7 +561,7 @@ export function App() {
                   type="button"
                   className={`rounded-full px-3 py-1.5 text-sm ${
                     leaderTab === tab.key
-                      ? "bg-[var(--accent)] font-bold text-white"
+                      ? "bg-[var(--accent)] font-bold text-[var(--on-accent)]"
                       : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
                   }`}
                   onClick={() => setLeaderTab(tab.key)}
@@ -588,7 +601,7 @@ export function App() {
                 type="button"
                 className={`rounded-full px-3 py-1.5 text-sm ${
                   memberTab === "bucket"
-                    ? "bg-[var(--accent)] font-bold text-white"
+                    ? "bg-[var(--accent)] font-bold text-[var(--on-accent)]"
                     : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
                 }`}
                 onClick={() => setMemberTab("bucket")}
@@ -599,7 +612,7 @@ export function App() {
                 type="button"
                 className={`rounded-full px-3 py-1.5 text-sm ${
                   memberTab === "status"
-                    ? "bg-[var(--accent)] font-bold text-white"
+                    ? "bg-[var(--accent)] font-bold text-[var(--on-accent)]"
                     : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
                 }`}
                 onClick={() => setMemberTab("status")}
