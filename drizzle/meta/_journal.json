@@ -57,6 +57,13 @@
       "when": 1795920000000,
       "tag": "0008_pack_category",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797682876661,
+      "tag": "0009_criteria_waiting_interruption",
+      "breakpoints": true
     }
   ]
 }

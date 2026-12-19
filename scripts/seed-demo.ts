@@ -112,6 +112,7 @@ async function pack(
   dueOffset: number,
   predecessorId: number | null,
   category: string | null = null,
+  acceptanceCriteria: string | null = null,
 ) {
   const [row] = await db
     .insert(schema.bucketGroups)
@@ -122,6 +123,7 @@ async function pack(
       dueDate: day(dueOffset),
       predecessorId,
       category,
+      acceptanceCriteria,
       createdAt: BASE,
     })
     .returning({ id: schema.bucketGroups.id });
@@ -137,7 +139,14 @@ async function pack(
 // dates, so BAC/PV/EV/AC are unaffected by this placement.)
 const g1 = await pack("要件定義", 5, -8, null, "要件定義書");
 const g2 = await pack("基本設計", 8, -5, g1, "基本設計書");
-const g3 = await pack("詳細設計", 10, 6, g2, "詳細設計書");
+const g3 = await pack(
+  "詳細設計",
+  10,
+  6,
+  g2,
+  "詳細設計書",
+  "詳細設計書のレビュー承認が済み、製造に着手できる状態になっている",
+);
 const g4 = await pack("製造・単体テスト", 12, 20, g3);
 
 /* ---------- tasks ---------- */
@@ -146,6 +155,7 @@ type Dif = "low" | "medium" | "high";
 interface TaskSpec {
   title: string;
   pre: number;
+  completionCriteria?: string;
   volume?: Vol;
   difficulty?: Dif;
   createdOffset: number;
@@ -162,6 +172,7 @@ async function addTask(groupId: number | null, spec: TaskSpec) {
     projectId: pid,
     groupId,
     title: spec.title,
+    completionCriteria: spec.completionCriteria ?? null,
     volume: spec.volume ?? "medium",
     difficulty: spec.difficulty ?? "medium",
     preEstimate: spec.pre,
@@ -214,6 +225,7 @@ for (const t of [
 ]) await addTask(g2, t);
 await addTask(g2, {
   title: "DB設計（ER図・テーブル定義）",
+  completionCriteria: "ER図とテーブル定義書がレビュー承認済みで、マイグレーションが通る",
   pre: 1.0,
   volume: "large",
   difficulty: "high",

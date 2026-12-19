@@ -24,12 +24,12 @@
   --surface: #fffdf8;
   --surface-alt: #efeae0;
   --text: #1e2a32;
-  --dim: #64707a;
+  --dim: #57636c;
   --border: #ddd6c8;
-  --accent: #d97706;
+  --accent: #b45309;
   --accent-ink: #92400e;
-  --danger: #c2410c;
-  --ok: #3f7a3a;
+  --danger: #a83a0b;
+  --ok: #33652e;
   --radius: 10px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);

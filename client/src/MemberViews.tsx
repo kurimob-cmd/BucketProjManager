@@ -13,7 +13,8 @@ dayKind,
 dayUsed,
 fmtB,
 isWorkingDay,
-orderTasksByChain,
+orderPoolForPull,
+taskReadiness,
 shiftDate,
 todayStr,
 weekDates,
@@ -30,13 +31,17 @@ ApprovalHistory,
 BUDGET_OPTIONS,
 BucketSelect,
 Card,
+CriteriaText,
 ESTIMATE_OPTIONS,
 ErrText,
 FIELDS,
+InterruptionRateLine,
+PoolBadges,
 REESTIMATE_OPTIONS,
 Section,
 TaskMeta,
 TaskReadinessBadge,
+WaitingBadge,
 VolumeDifficultySelects,
 } from "./ui";
 
@@ -58,6 +63,8 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
     t.preEstimate != null ? String(t.preEstimate) : "0.5",
   );
   const [withFollow, setWithFollow] = useState(true);
+  const [waitingOpen, setWaitingOpen] = useState(false);
+  const [waitingFor, setWaitingFor] = useState("");
   const reEst = useMutation({
     mutationFn: async (v: number) => await api.setReEstimate({ taskId: t.id, reEstimate: v }),
     onSuccess: refresh,
@@ -86,6 +93,25 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
     onSuccess: refresh,
     onError: (e) => setErr(e.message),
   });
+  const markWaiting = useMutation({
+    mutationFn: async () =>
+      await api.setTaskWaiting({
+        taskId: t.id,
+        waitingFor: waitingFor.trim(),
+        date: props.date,
+      }),
+    onSuccess: () => {
+      refresh();
+      setWaitingOpen(false);
+      setWaitingFor("");
+    },
+    onError: (e) => setErr(e.message),
+  });
+  const clearWaiting = useMutation({
+    mutationFn: async () => await api.clearTaskWaiting({ taskId: t.id }),
+    onSuccess: refresh,
+    onError: (e) => setErr(e.message),
+  });
   const project = props.state.projects.find((p) => p.id === t.projectId);
   const group = t.groupId != null ? props.state.groups.find((g) => g.id === t.groupId) : null;
   return (
@@ -96,6 +122,11 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
         {group ? tr("member.groupFrag", { name: group.name }) : tr("member.poolFrag")}
       </p>
       <TaskMeta task={t} />
+      <WaitingBadge task={t} />
+      <CriteriaText
+        label={t.completionCriteria ? tr("common.completionCriteriaLine", { text: t.completionCriteria }) : ""}
+        text={t.completionCriteria}
+      />
       {t.status === "assigned" ? (
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap items-end gap-2">
@@ -137,7 +168,48 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
             >
               {tr("member.returnToPool")}
             </button>
+            {t.waitingSince != null ? (
+              <button
+                type="button"
+                className="min-h-[44px] rounded-md border border-[var(--border)] px-3 py-2 text-sm text-[var(--text)]"
+                disabled={clearWaiting.isPending}
+                onClick={() => clearWaiting.mutate()}
+              >
+                {tr("common.clearWaiting")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="min-h-[44px] rounded-md border border-[var(--border)] px-3 py-2 text-sm text-[var(--text)]"
+                onClick={() => setWaitingOpen((v) => !v)}
+              >
+                {tr("common.markWaiting")}
+              </button>
+            )}
           </div>
+          {waitingOpen && t.waitingSince == null ? (
+            <div className="flex flex-wrap items-end gap-2 rounded-md bg-[var(--surface-alt)] p-2">
+              <label className="block min-w-48 flex-1">
+                <span className="text-xs text-[var(--dim)]">{tr("common.waitingFor")}</span>
+                <input
+                  {...FIELDS.setTaskWaiting.waitingFor}
+                  aria-label={tr("common.waitingFor")}
+                  className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                  value={waitingFor}
+                  onChange={(e) => setWaitingFor(e.target.value)}
+                  placeholder={tr("common.waitingForPh")}
+                />
+              </label>
+              <button
+                type="button"
+                className="min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                disabled={!waitingFor.trim() || markWaiting.isPending}
+                onClick={() => markWaiting.mutate()}
+              >
+                {tr("common.markWaiting")}
+              </button>
+            </div>
+          ) : null}
           {closing ? (
             <div className="rounded-md bg-[var(--surface-alt)] p-2">
               <p className="text-xs text-[var(--dim)]">{tr("member.closeNote")}</p>
@@ -228,6 +300,12 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
       </div>
       <TaskMeta task={t} />
       <TaskReadinessBadge state={props.state} task={t} />
+      <WaitingBadge task={t} />
+      <PoolBadges state={props.state} task={t} />
+      <CriteriaText
+        label={t.completionCriteria ? tr("common.completionCriteriaLine", { text: t.completionCriteria }) : ""}
+        text={t.completionCriteria}
+      />
       <div className="mt-1 flex flex-wrap items-end gap-2">
         <div className="w-28">
           <BucketSelect
@@ -239,8 +317,12 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
         </div>
         <button
           type="button"
-          className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
-          disabled={pull.isPending}
+          className="min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          disabled={
+            pull.isPending ||
+            t.waitingSince != null ||
+            !taskReadiness(props.state, t).ready
+          }
           onClick={() => pull.mutate()}
         >
           {tr("member.putInDay")}
@@ -266,6 +348,7 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
   const [volume, setVolume] = useState<string>(a.volume ?? "medium");
   const [difficulty, setDifficulty] = useState<string>(a.difficulty ?? "medium");
   const [buckets, setBuckets] = useState(a.buckets != null ? String(a.buckets) : "0.5");
+  const [criteria, setCriteria] = useState(a.completionCriteria ?? "");
   const [comment, setComment] = useState("");
   const resubmit = useMutation({
     mutationFn: async () =>
@@ -275,6 +358,8 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
         volume: a.kind === "task" ? (volume as Task["volume"]) : null,
         difficulty: a.kind === "task" ? (difficulty as Task["difficulty"]) : null,
         buckets: Number(buckets),
+        completionCriteria:
+          a.kind === "task" ? (criteria.trim() === "" ? null : criteria.trim()) : null,
         comment: comment.trim() === "" ? null : comment.trim(),
         requestedById: props.me.id,
       }),
@@ -323,6 +408,20 @@ function ResubmitForm(props: { state: State; approval: Approval; me: Member }) {
           onChange={setBuckets}
           options={a.kind === "task" ? ESTIMATE_OPTIONS : BUDGET_OPTIONS}
         />
+        {a.kind === "task" ? (
+          <label className="block col-span-2">
+            <span className="text-xs text-[var(--dim)]">{t("common.completionCriteria")}</span>
+            <textarea
+              {...FIELDS.resubmitApproval.completionCriteria}
+              aria-label={t("common.completionCriteriaAria")}
+              className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+              rows={2}
+              value={criteria}
+              onChange={(e) => setCriteria(e.target.value)}
+              placeholder={t("common.completionCriteriaPh")}
+            />
+          </label>
+        ) : null}
         <label className="block col-span-2">
           <span className="text-xs text-[var(--dim)]">{t("member.resubmitComment")}</span>
           <textarea
@@ -376,7 +475,11 @@ export function MyBucketView(props: { state: State; me: Member }) {
     .sort((a, b) => a.id - b.id);
   const used = dayUsed(props.state, props.me.id, date);
   const fillPct = capacity > 0 ? Math.min(100, Math.round((used / capacity) * 100)) : 0;
-  const pool = orderTasksByChain(props.state.tasks.filter((t) => t.status === "pool"));
+  const pool = orderPoolForPull(
+    props.state,
+    props.state.tasks.filter((t) => t.status === "pool"),
+    todayStr(),
+  );
   const myUncertain = props.state.uncertainWorks.filter(
     (u) => u.assigneeId === props.me.id && u.status === "active",
   );
@@ -407,6 +510,7 @@ export function MyBucketView(props: { state: State; me: Member }) {
   const [reqVolume, setReqVolume] = useState("medium");
   const [reqDifficulty, setReqDifficulty] = useState("medium");
   const [reqBuckets, setReqBuckets] = useState("0.5");
+  const [reqCriteria, setReqCriteria] = useState("");
   const [reqComment, setReqComment] = useState("");
   const [reqMsg, setReqMsg] = useState<string | null>(null);
   const reqGroups = props.state.groups.filter((g) => g.projectId === Number(reqProject));
@@ -420,14 +524,40 @@ export function MyBucketView(props: { state: State; me: Member }) {
         volume: reqKind === "task" ? (reqVolume as Task["volume"]) : null,
         difficulty: reqKind === "task" ? (reqDifficulty as Task["difficulty"]) : null,
         buckets: Number(reqBuckets),
+        completionCriteria:
+          reqKind === "task" ? (reqCriteria.trim() === "" ? null : reqCriteria.trim()) : null,
         requestedById: props.me.id,
         comment: reqComment.trim() === "" ? null : reqComment.trim(),
       }),
     onSuccess: () => {
       refresh();
       setReqTitle("");
+      setReqCriteria("");
       setReqComment("");
       setReqMsg(t("member.requestSent"));
+    },
+    onError: (e) => setErr(e.message),
+  });
+  // Interruption recording (actuals only, no estimate)
+  const [intProject, setIntProject] = useState<string>(
+    props.state.projects[0] ? String(props.state.projects[0].id) : "",
+  );
+  const [intTitle, setIntTitle] = useState("");
+  const [intActual, setIntActual] = useState("0.5");
+  const [intMsg, setIntMsg] = useState<string | null>(null);
+  const recordInt = useMutation({
+    mutationFn: async () =>
+      await api.recordInterruption({
+        projectId: Number(intProject),
+        title: intTitle.trim(),
+        actual: Number(intActual),
+        date,
+        memberId: props.me.id,
+      }),
+    onSuccess: () => {
+      refresh();
+      setIntTitle("");
+      setIntMsg(t("member.interruptionRecorded"));
     },
     onError: (e) => setErr(e.message),
   });
@@ -664,6 +794,58 @@ export function MyBucketView(props: { state: State; me: Member }) {
         </Card>
       </Section>
 
+      <Section title={t("member.interruptionSection")}>
+        <Card>
+          <p className="text-xs text-[var(--dim)]">{t("member.interruptionNote")}</p>
+          <InterruptionRateLine
+            tasks={props.state.tasks.filter((x) => x.assigneeId === props.me.id)}
+            month={date.slice(0, 7)}
+          />
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">{t("common.projectLabel")}</span>
+              <select
+                aria-label={t("common.projectLabel")}
+                className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={intProject}
+                onChange={(e) => setIntProject(e.target.value)}
+              >
+                {props.state.projects.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs text-[var(--dim)]">{t("member.interruptionTitle")}</span>
+              <input
+                {...FIELDS.recordInterruption.title}
+                aria-label={t("member.interruptionTitle")}
+                className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                value={intTitle}
+                onChange={(e) => setIntTitle(e.target.value)}
+              />
+            </label>
+            <BucketSelect
+              label={t("member.interruptionActual")}
+              value={intActual}
+              onChange={setIntActual}
+              options={[0.5, 1, 1.5, 2, 2.5, 3]}
+            />
+          </div>
+          {intMsg ? <p className="mt-2 text-sm text-[var(--ok)]">{intMsg}</p> : null}
+          <button
+            type="button"
+            className="mt-2 min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            disabled={!intTitle.trim() || !intProject || recordInt.isPending}
+            onClick={() => recordInt.mutate()}
+          >
+            {t("member.recordInterruption")}
+          </button>
+        </Card>
+      </Section>
+
       {!isLeader ? (
         <Section title={t("member.requestSection")}>
           <Card>
@@ -738,6 +920,20 @@ export function MyBucketView(props: { state: State; me: Member }) {
               onChange={setReqBuckets}
               options={reqKind === "task" ? ESTIMATE_OPTIONS : BUDGET_OPTIONS}
             />
+            {reqKind === "task" ? (
+              <label className="block col-span-2">
+                <span className="text-xs text-[var(--dim)]">{t("common.completionCriteria")}</span>
+                <textarea
+                  {...FIELDS.requestAddition.completionCriteria}
+                  aria-label={t("common.completionCriteriaAria")}
+                  className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+                  rows={2}
+                  value={reqCriteria}
+                  onChange={(e) => setReqCriteria(e.target.value)}
+                  placeholder={t("common.completionCriteriaPh")}
+                />
+              </label>
+            ) : null}
             <label className="block col-span-2">
               <span className="text-xs text-[var(--dim)]">{t("member.requestComment")}</span>
               <textarea
@@ -806,6 +1002,10 @@ export function MyBucketView(props: { state: State; me: Member }) {
                         : t("member.metaBudget", { v: fmtB(a.buckets) })
                       : ""}
                   </p>
+                  <CriteriaText
+                    label={a.completionCriteria ? t("common.completionCriteriaLine", { text: a.completionCriteria }) : ""}
+                    text={a.completionCriteria}
+                  />
                   <ApprovalHistory state={props.state} approval={a} />
                   {a.status === "rejected" ? (
                     <ResubmitForm state={props.state} approval={a} me={props.me} />

@@ -174,7 +174,10 @@ export function capacityFor(state: State, memberId: number, date: string): numbe
  */
 export function dayUsed(state: State, memberId: number, date: string): number {
   return state.tasks
-    .filter((t) => t.assigneeId === memberId && t.plannedDate === date)
+    // Waiting tasks consume no bucket while they wait.
+    .filter(
+      (t) => t.assigneeId === memberId && t.plannedDate === date && t.waitingSince == null,
+    )
     .reduce((s, t) => s + (t.actual ?? t.reEstimate ?? t.preEstimate ?? 0), 0);
 }
 
@@ -231,7 +234,10 @@ export interface Evm {
  * day has arrived. EV = pre-estimates of done tasks (0/100 rule).
  * AC = actuals of done + closed tasks.
  */
-function evmOfTasks(mine: Task[], today: string): Evm {
+function evmOfTasks(all: Task[], today: string): Evm {
+  // Interruption work (actuals only, no estimate) is excluded from EVM
+  // like LOE; it is surfaced via the monthly interruption rate instead.
+  const mine = all.filter((t) => !t.interruption);
   const bac = mine.reduce((s, t) => s + (t.preEstimate ?? 0), 0);
   const pv = mine
     .filter((t) => t.plannedDate != null && t.plannedDate <= today)
@@ -853,6 +859,19 @@ export function computeAlerts(state: State, projectId: number): Alert[] {
     }
   }
   const projectTasks = state.tasks.filter((t) => t.projectId === projectId);
+  for (const t of projectTasks) {
+    const days = waitingDays(t, todayStr());
+    if (days != null && days > 3) {
+      alerts.push({
+        id: `waiting-${t.id}`,
+        text: tr("lib.alertWaiting", {
+          title: t.title,
+          who: t.waitingFor ?? "",
+          days,
+        }),
+      });
+    }
+  }
   const reRatios = projectTasks
     .filter((t) => t.preEstimate != null && t.preEstimate > 0 && t.reEstimate != null)
     .slice(-5)
@@ -869,6 +888,7 @@ export function computeAlerts(state: State, projectId: number): Alert[] {
   const finished = projectTasks
     .filter(
       (t) =>
+        !t.interruption &&
         (t.status === "done" || t.status === "closed") &&
         t.completedDate != null &&
         t.actual != null,
@@ -942,7 +962,8 @@ export function memberBreakdown(
   const keys = Object.keys(labels) as Array<Task["difficulty"] | Task["volume"]>;
   return keys.map((key) => {
     const mine = tasks.filter(
-      (t) => t.assigneeId === memberId && t[by] === key && t.status !== "pool",
+      (t) =>
+        t.assigneeId === memberId && t[by] === key && t.status !== "pool" && !t.interruption,
     );
     const finished = mine.filter((t) => {
       const base = t.reEstimate ?? t.preEstimate;
@@ -967,5 +988,97 @@ export function memberBreakdown(
       buckets: mine.reduce((s, t) => s + (t.actual ?? t.reEstimate ?? t.preEstimate ?? 0), 0),
       avgRatio,
     };
+  });
+}
+
+/* ---------------- Waiting / interruption / pull order ---------------- */
+
+/** Days a task has been waiting as of `today`; null when not waiting. */
+export function waitingDays(task: Task, today: string): number | null {
+  if (task.waitingSince == null) return null;
+  return Math.max(0, dayNumber(today) - dayNumber(task.waitingSince));
+}
+
+/** Days a pool task has been sitting unpulled (since creation). */
+export function poolAgeDays(task: Task, today: string): number {
+  return Math.max(0, dayNumber(today) - dayNumber(task.createdAt.slice(0, 10)));
+}
+
+/**
+ * Slack of a pack in days: days until the due date minus the remaining
+ * (unfinished, non-interruption) pre-estimate buckets, one bucket per
+ * day. Null when the pack has no due date. Smaller = less room.
+ */
+export function packSlackDays(state: State, group: Group, today: string): number | null {
+  if (group.dueDate == null) return null;
+  const remaining = state.tasks
+    .filter(
+      (t) =>
+        t.groupId === group.id &&
+        !t.interruption &&
+        t.status !== "done" &&
+        t.status !== "closed",
+    )
+    .reduce((s, t) => s + (t.preEstimate ?? 0), 0);
+  return dayNumber(group.dueDate) - dayNumber(today) - Math.ceil(remaining);
+}
+
+export interface InterruptionStats {
+  month: string; // "YYYY-MM"
+  interruptionActual: number;
+  totalActual: number;
+  /** interruptionActual / totalActual; null when no actuals that month. */
+  rate: number | null;
+}
+
+/**
+ * Monthly interruption rate over finished tasks completed in `month`:
+ * interruption actuals divided by total actuals (done + closed).
+ */
+export function interruptionStats(tasks: Task[], month: string): InterruptionStats {
+  const finished = tasks.filter(
+    (t) =>
+      (t.status === "done" || t.status === "closed") &&
+      t.completedDate != null &&
+      t.completedDate.startsWith(month) &&
+      t.actual != null,
+  );
+  const totalActual = finished.reduce((s, t) => s + (t.actual ?? 0), 0);
+  const interruptionActual = finished
+    .filter((t) => t.interruption)
+    .reduce((s, t) => s + (t.actual ?? 0), 0);
+  return {
+    month,
+    interruptionActual,
+    totalActual,
+    rate: totalActual > 0 ? interruptionActual / totalActual : null,
+  };
+}
+
+/**
+ * Pull order for the pool: pullable tasks first (predecessor finished
+ * and not waiting), then least pack slack, then longest stagnation,
+ * then leader priority. Choice stays free — this only orders the list;
+ * unpullable tasks sink to the bottom and are shown as waiting.
+ */
+export function orderPoolForPull(state: State, tasks: Task[], today: string): Task[] {
+  const slackOf = (t: Task): number => {
+    if (t.groupId == null) return Number.POSITIVE_INFINITY;
+    const g = state.groups.find((x) => x.id === t.groupId);
+    if (!g) return Number.POSITIVE_INFINITY;
+    return packSlackDays(state, g, today) ?? Number.POSITIVE_INFINITY;
+  };
+  const pullable = (t: Task): boolean =>
+    t.waitingSince == null && taskReadiness(state, t).ready;
+  return [...tasks].sort((a, b) => {
+    const pa = pullable(a) ? 0 : 1;
+    const pb = pullable(b) ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    const sa = slackOf(a);
+    const sb = slackOf(b);
+    if (sa !== sb) return sa - sb;
+    const age = poolAgeDays(b, today) - poolAgeDays(a, today);
+    if (age !== 0) return age;
+    return a.priority - b.priority || a.id - b.id;
   });
 }

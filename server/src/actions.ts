@@ -34,6 +34,17 @@ const difficultyEnum = z.enum(["low", "medium", "high"]);
 // Pack category label: free text, trimmed; empty means "no category".
 const categoryStr = z.string().trim().max(50).nullable().optional();
 
+// Acceptance / completion criteria: optional multi-line free text.
+// Stored trimmed; empty means "unset" (null), like category.
+const criteriaStr = z.string().max(2000).nullable().optional();
+
+/** Normalizes a criteria argument: whitespace-only becomes null. */
+function normalizeCriteria(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
 /** Normalizes a category argument: whitespace-only becomes null. */
 function normalizeCategory(value: string | null | undefined): string | null {
   if (value == null) return null;
@@ -109,6 +120,14 @@ const ERR = {
     ja: "対象の不確実作業が見つかりません",
     en: "Target uncertain work item not found",
   },
+  pullWaiting: {
+    ja: "待ち中のタスクは引けません。待ちを解除してから引いてください",
+    en: "A waiting task cannot be pulled. Clear the wait first",
+  },
+  pullPredWaiting: {
+    ja: "先行タスクが未完了のため、まだ引けません",
+    en: "The predecessor task is not finished yet, so this cannot be pulled",
+  },
 } as const;
 
 type ErrKey = keyof typeof ERR;
@@ -170,6 +189,7 @@ const groupShape = z.object({
   projectId: z.number(),
   name: z.string(),
   category: z.string().nullable(),
+  acceptanceCriteria: z.string().nullable(),
   frame: z.number(),
   dueDate: z.string().nullable(),
   predecessorId: z.number().nullable(),
@@ -180,6 +200,7 @@ const taskShape = z.object({
   projectId: z.number(),
   groupId: z.number().nullable(),
   title: z.string(),
+  completionCriteria: z.string().nullable(),
   volume: volumeEnum,
   difficulty: difficultyEnum,
   preEstimate: z.number().nullable(),
@@ -192,6 +213,9 @@ const taskShape = z.object({
   priority: z.number(),
   parentTaskId: z.number().nullable(),
   predecessorId: z.number().nullable(),
+  waitingFor: z.string().nullable(),
+  waitingSince: z.string().nullable(),
+  interruption: z.boolean(),
   createdAt: z.string(),
 });
 const dayBucketShape = z.object({
@@ -217,6 +241,7 @@ const approvalShape = z.object({
   projectId: z.number(),
   groupId: z.number().nullable(),
   title: z.string(),
+  completionCriteria: z.string().nullable(),
   volume: volumeEnum.nullable(),
   difficulty: difficultyEnum.nullable(),
   buckets: z.number().nullable(),
@@ -532,6 +557,7 @@ export const Actions = {
       projectId: z.number().int().positive(),
       name: z.string().trim().min(1).max(80),
       category: categoryStr,
+      acceptanceCriteria: criteriaStr,
       frame: halfStep(0.5, 100),
       dueDate: dateStr.nullable().optional(),
       predecessorId: z.number().int().positive().nullable().optional(),
@@ -550,6 +576,7 @@ export const Actions = {
           projectId: args.projectId,
           name: args.name,
           category: normalizeCategory(args.category),
+          acceptanceCriteria: normalizeCriteria(args.acceptanceCriteria),
           frame: args.frame,
           dueDate: args.dueDate ?? null,
           predecessorId: args.predecessorId ?? null,
@@ -568,6 +595,7 @@ export const Actions = {
       id: z.number().int().positive(),
       name: z.string().trim().min(1).max(80).optional(),
       category: categoryStr,
+      acceptanceCriteria: criteriaStr,
       frame: halfStep(0.5, 100).optional(),
       dueDate: dateStr.nullable().optional(),
       predecessorId: z.number().int().positive().nullable().optional(),
@@ -586,12 +614,15 @@ export const Actions = {
       const patch: Partial<{
         name: string;
         category: string | null;
+        acceptanceCriteria: string | null;
         frame: number;
         dueDate: string | null;
         predecessorId: number | null;
       }> = {};
       if (args.name !== undefined) patch.name = args.name;
       if (args.category !== undefined) patch.category = normalizeCategory(args.category);
+      if (args.acceptanceCriteria !== undefined)
+        patch.acceptanceCriteria = normalizeCriteria(args.acceptanceCriteria);
       if (args.frame !== undefined) patch.frame = args.frame;
       if (args.dueDate !== undefined) patch.dueDate = args.dueDate;
       if (args.predecessorId !== undefined) {
@@ -651,6 +682,7 @@ export const Actions = {
       projectId: z.number().int().positive(),
       groupId: z.number().int().positive().nullable().optional(),
       title: z.string().trim().min(1).max(120),
+      completionCriteria: criteriaStr,
       volume: volumeEnum,
       difficulty: difficultyEnum,
       preEstimate: halfStep(0.5, 1).nullable().optional(),
@@ -678,6 +710,7 @@ export const Actions = {
           projectId: args.projectId,
           groupId: args.groupId ?? null,
           title: args.title,
+          completionCriteria: normalizeCriteria(args.completionCriteria),
           volume: args.volume,
           difficulty: args.difficulty,
           preEstimate: args.preEstimate ?? null,
@@ -698,12 +731,15 @@ export const Actions = {
     request: z.object({
       id: z.number().int().positive(),
       title: z.string().trim().min(1).max(120).optional(),
+      completionCriteria: criteriaStr,
       volume: volumeEnum.optional(),
       difficulty: difficultyEnum.optional(),
       preEstimate: halfStep(0.5, 1).nullable().optional(),
       priority: z.number().int().min(1).max(999).optional(),
       groupId: z.number().int().positive().nullable().optional(),
       predecessorId: z.number().int().positive().nullable().optional(),
+      waitingFor: z.string().trim().max(120).nullable().optional(),
+      waitingSince: dateStr.nullable().optional(),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -711,10 +747,15 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const patch: Record<string, unknown> = {};
       if (args.title !== undefined) patch.title = args.title;
+      if (args.completionCriteria !== undefined)
+        patch.completionCriteria = normalizeCriteria(args.completionCriteria);
       if (args.volume !== undefined) patch.volume = args.volume;
       if (args.difficulty !== undefined) patch.difficulty = args.difficulty;
       if (args.preEstimate !== undefined) patch.preEstimate = args.preEstimate;
       if (args.priority !== undefined) patch.priority = args.priority;
+      if (args.waitingFor !== undefined)
+        patch.waitingFor = normalizeCriteria(args.waitingFor);
+      if (args.waitingSince !== undefined) patch.waitingSince = args.waitingSince;
       if (args.groupId !== undefined) patch.groupId = args.groupId;
       if (args.predecessorId !== undefined || args.groupId !== undefined) {
         const tasks = await db.select().from(schema.tasks);
@@ -778,6 +819,21 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       requireSelfOrLeader(ctx, args.memberId);
       const db = ctx.db<typeof schema>();
+      const [task] = await db
+        .select()
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, args.taskId));
+      if (!task) throw new Error(emsg(ctx.lang, "taskNotFound"));
+      if (task.waitingSince != null) throw new Error(emsg(ctx.lang, "pullWaiting"));
+      if (task.predecessorId != null) {
+        const [pred] = await db
+          .select({ status: schema.tasks.status })
+          .from(schema.tasks)
+          .where(eq(schema.tasks.id, task.predecessorId));
+        if (pred && pred.status !== "done" && pred.status !== "closed") {
+          throw new Error(emsg(ctx.lang, "pullPredWaiting"));
+        }
+      }
       await db
         .update(schema.tasks)
         .set({
@@ -840,7 +896,13 @@ export const Actions = {
       await requireTaskScope(ctx, db, args.taskId);
       await db
         .update(schema.tasks)
-        .set({ status: "done", actual: args.actual, completedDate: args.date })
+        .set({
+          status: "done",
+          actual: args.actual,
+          completedDate: args.date,
+          waitingFor: null,
+          waitingSince: null,
+        })
         .where(eq(schema.tasks.id, args.taskId));
       ctx.invalidateQueries();
       return { ok: true };
@@ -868,13 +930,21 @@ export const Actions = {
       if (!orig) throw new Error(emsg(ctx.lang, "taskNotFound"));
       await db
         .update(schema.tasks)
-        .set({ status: "closed", actual: args.actual, completedDate: args.date })
+        .set({
+          status: "closed",
+          actual: args.actual,
+          completedDate: args.date,
+          waitingFor: null,
+          waitingSince: null,
+        })
         .where(eq(schema.tasks.id, args.taskId));
       if (args.followUpTitle) {
         await db.insert(schema.tasks).values({
           projectId: orig.projectId,
           groupId: orig.groupId,
           title: args.followUpTitle,
+          // The remainder is judged by the same definition of done.
+          completionCriteria: orig.completionCriteria,
           volume: orig.volume,
           difficulty: orig.difficulty,
           preEstimate: args.followUpPreEstimate ?? orig.preEstimate,
@@ -885,6 +955,87 @@ export const Actions = {
       }
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  setTaskWaiting: defineAction({
+    description:
+      "Marks a task as waiting on someone else (review / customer / other team, free text) from a start date. Waiting consumes no bucket; the wait length is displayed and alerted after 3 days.",
+    request: z.object({
+      taskId: z.number().int().positive(),
+      waitingFor: z.string().trim().min(1).max(120),
+      date: dateStr,
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      // Leaders may mark any task; members only their own assigned tasks.
+      if (ctx.user?.role !== "leader") {
+        await requireTaskScope(ctx, db, args.taskId);
+      }
+      await db
+        .update(schema.tasks)
+        .set({ waitingFor: args.waitingFor, waitingSince: args.date })
+        .where(eq(schema.tasks.id, args.taskId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  clearTaskWaiting: defineAction({
+    description: "Clears a task's waiting state so it can be pulled / worked again.",
+    request: z.object({ taskId: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      if (ctx.user?.role !== "leader") {
+        await requireTaskScope(ctx, db, args.taskId);
+      }
+      await db
+        .update(schema.tasks)
+        .set({ waitingFor: null, waitingSince: null })
+        .where(eq(schema.tasks.id, args.taskId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  recordInterruption: defineAction({
+    description:
+      "Records interruption work after the fact: actuals only, no estimate. Stored as a done task flagged interruption; excluded from EVM and surfaced via the monthly interruption rate.",
+    request: z.object({
+      projectId: z.number().int().positive(),
+      groupId: z.number().int().positive().nullable().optional(),
+      title: z.string().trim().min(1).max(120),
+      actual: halfStep(0.5, 5),
+      date: dateStr,
+      memberId: z.number().int().positive(),
+    }),
+    response: idResponse,
+    async handler(ctx, args) {
+      requireSelfOrLeader(ctx, args.memberId);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .insert(schema.tasks)
+        .values({
+          projectId: args.projectId,
+          groupId: args.groupId ?? null,
+          title: args.title,
+          volume: "medium",
+          difficulty: "medium",
+          preEstimate: null,
+          reEstimate: null,
+          actual: args.actual,
+          status: "done",
+          assigneeId: args.memberId,
+          plannedDate: args.date,
+          completedDate: args.date,
+          interruption: true,
+        })
+        .returning({ id: schema.tasks.id });
+      if (!row) throw new Error("recordInterruption: insert returned no rows");
+      ctx.invalidateQueries();
+      return { id: row.id };
     },
   }),
 
@@ -1011,6 +1162,7 @@ export const Actions = {
       projectId: z.number().int().positive(),
       groupId: z.number().int().positive().nullable().optional(),
       title: z.string().trim().min(1).max(120),
+      completionCriteria: criteriaStr,
       volume: volumeEnum.nullable().optional(),
       difficulty: difficultyEnum.nullable().optional(),
       buckets: halfStep(0.5, 3).nullable().optional(),
@@ -1031,6 +1183,8 @@ export const Actions = {
           projectId: args.projectId,
           groupId: args.groupId ?? null,
           title: args.title,
+          completionCriteria:
+            args.kind === "task" ? normalizeCriteria(args.completionCriteria) : null,
           volume: args.volume ?? null,
           difficulty: args.difficulty ?? null,
           buckets: args.buckets ?? null,
@@ -1107,6 +1261,7 @@ export const Actions = {
             projectId: req.projectId,
             groupId: req.groupId,
             title: req.title,
+            completionCriteria: req.completionCriteria,
             volume: req.volume ?? "medium",
             difficulty: req.difficulty ?? "medium",
             preEstimate: req.buckets != null ? Math.min(req.buckets, 1) : null,
@@ -1133,6 +1288,7 @@ export const Actions = {
     request: z.object({
       id: z.number().int().positive(),
       title: z.string().trim().min(1).max(120),
+      completionCriteria: criteriaStr,
       volume: volumeEnum.nullable().optional(),
       difficulty: difficultyEnum.nullable().optional(),
       buckets: halfStep(0.5, 3).nullable().optional(),
@@ -1156,6 +1312,9 @@ export const Actions = {
         throw new Error(emsg(ctx.lang, "resubmitOnlyRejected"));
       }
       const patch: Record<string, unknown> = { title: args.title, status: "pending" };
+      if (args.completionCriteria !== undefined)
+        patch.completionCriteria =
+          req.kind === "task" ? normalizeCriteria(args.completionCriteria) : null;
       if (args.volume !== undefined) patch.volume = args.volume;
       if (args.difficulty !== undefined) patch.difficulty = args.difficulty;
       if (args.buckets !== undefined) patch.buckets = args.buckets;

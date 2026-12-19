@@ -22,8 +22,12 @@ difficultyLabels,
 fmtB,
 fmtDateTime,
 fmtRatio,
+interruptionStats,
 memberAccuracy,
+packSlackDays,
+poolAgeDays,
 progressStatusLabels,
+waitingDays,
 projectEvm,
 roundsOf,
 shiftDate,
@@ -171,7 +175,73 @@ export function TaskMeta(props: { task: Task }) {
         {statusLabels()[t.status]}
       </span>
       {t.parentTaskId != null ? tr("ui.metaFollowUp") : ""}
+      {t.interruption ? (
+        <span className="ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold text-[var(--danger)]">
+          {tr("common.interruptionBadge")}
+        </span>
+      ) : null}
     </span>
+  );
+}
+
+/** Multi-line acceptance/completion criteria, shown only when set. */
+export function CriteriaText(props: { label: string; text: string | null }) {
+  if (!props.text) return null;
+  return (
+    <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-[var(--surface-alt)] px-2 py-1 text-xs text-[var(--text)]">
+      {props.label}
+    </p>
+  );
+}
+
+/**
+ * Waiting badge: who the task waits on and for how many days.
+ * Turns danger-colored after 3 days. Renders nothing when not waiting.
+ */
+export function WaitingBadge(props: { task: Task }) {
+  const { t: tr } = useLang();
+  const days = waitingDays(props.task, todayStr());
+  if (days == null) return null;
+  return (
+    <span
+      className={`ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold ${
+        days > 3 ? "text-[var(--danger)]" : "text-[var(--dim)]"
+      }`}
+    >
+      {tr("common.waitingBadge", { who: props.task.waitingFor ?? "", days })}
+    </span>
+  );
+}
+
+/** Pool stagnation + pack slack badges for pull ordering. */
+export function PoolBadges(props: { state: State; task: Task }) {
+  const { t: tr } = useLang();
+  const today = todayStr();
+  const age = poolAgeDays(props.task, today);
+  const group =
+    props.task.groupId != null
+      ? props.state.groups.find((g) => g.id === props.task.groupId)
+      : null;
+  const slack = group ? packSlackDays(props.state, group, today) : null;
+  return (
+    <>
+      <span
+        className={`ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold ${
+          age > 3 ? "text-[var(--danger)]" : "text-[var(--dim)]"
+        }`}
+      >
+        {tr("common.poolAge", { days: age })}
+      </span>
+      {slack != null ? (
+        <span
+          className={`ml-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-bold ${
+            slack < 0 ? "text-[var(--danger)]" : "text-[var(--dim)]"
+          }`}
+        >
+          {tr("common.packSlack", { days: slack })}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -291,6 +361,23 @@ export function AlertsBanner(props: { alerts: Alert[] }) {
   );
 }
 
+export function InterruptionRateLine(props: { tasks: Task[]; month: string }) {
+  const { t } = useLang();
+  const stats = interruptionStats(props.tasks, props.month);
+  return (
+    <p className="mt-1 text-xs text-[var(--dim)]">
+      {stats.rate == null
+        ? t("common.interruptionRateNone", { month: stats.month })
+        : t("common.interruptionRate", {
+            month: stats.month,
+            pct: Math.round(stats.rate * 100),
+            inter: fmtB(stats.interruptionActual),
+            total: fmtB(stats.totalActual),
+          })}
+    </p>
+  );
+}
+
 export function EvmPanel(props: { state: State; projectId: number }) {
   const { t } = useLang();
   const evm = projectEvm(props.state.tasks, props.projectId, todayStr());
@@ -335,6 +422,10 @@ export function EvmPanel(props: { state: State; projectId: number }) {
           ? t("ui.evmLoeNote", { budget: fmtB(loeBudget), consumed: fmtB(loeConsumed) })
           : ""}
       </p>
+      <InterruptionRateLine
+        tasks={props.state.tasks.filter((x) => x.projectId === props.projectId)}
+        month={todayStr().slice(0, 7)}
+      />
     </div>
   );
 }

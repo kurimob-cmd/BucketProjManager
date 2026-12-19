@@ -60,6 +60,9 @@ export const bucketGroups = sqliteTable("bucket_groups", {
   // grouped on the pack screen and rolled up in per-category EVM. The
   // category itself carries no frame, due date or gate semantics.
   category: text("category"),
+  // Optional acceptance criteria for the deliverable: what must hold
+  // for this pack to count as done. Free text, multi-line; null = unset.
+  acceptanceCriteria: text("acceptance_criteria"),
   // The leader's rough frame: total buckets this deliverable should fit in.
   frame: real("frame").notNull(),
   // Due dates live on groups only, never on tasks. "YYYY-MM-DD" or null.
@@ -79,6 +82,10 @@ export const tasks = sqliteTable("tasks", {
   // Null group = sitting in the project pool, not yet broken into a group.
   groupId: integer("group_id").references(() => bucketGroups.id),
   title: text("title").notNull(),
+  // Optional completion criteria: what must hold for this task to
+  // count as done (the 0/100 EV rule needs a shared definition of
+  // "done"). Free text, multi-line; null = unset.
+  completionCriteria: text("completion_criteria"),
   volume: text("volume", { enum: ["small", "medium", "large"] }).notNull(),
   difficulty: text("difficulty", { enum: ["low", "medium", "high"] })
     .notNull(),
@@ -108,6 +115,18 @@ export const tasks = sqliteTable("tasks", {
   // and for row ordering in the pack's lightning line — no critical
   // path, no automatic rescheduling.
   predecessorId: integer("predecessor_id"),
+  // Waiting state: blocked on someone else (review / customer / other
+  // team). waitingSince != null means waiting; waitingFor says on whom
+  // (free text). Waiting consumes no bucket; the wait length is shown
+  // and alerted after 3 days. Cleared when the task completes/closes.
+  waitingFor: text("waiting_for"),
+  waitingSince: text("waiting_since"), // "YYYY-MM-DD"
+  // Interruption work: recorded after the fact with actuals only, no
+  // estimate. Excluded from EVM (like LOE); surfaced via the monthly
+  // interruption rate (interruption actuals / total actuals) instead.
+  interruption: integer("interruption", { mode: "boolean" })
+    .notNull()
+    .default(false),
   createdAt: createdAt(),
 });
 
@@ -146,6 +165,9 @@ export const approvalRequests = sqliteTable("approval_requests", {
     .references(() => projects.id),
   groupId: integer("group_id").references(() => bucketGroups.id),
   title: text("title").notNull(),
+  // Proposed completion criteria for kind=task; carried onto the task
+  // when the request is approved. Null for kind=uncertain / unset.
+  completionCriteria: text("completion_criteria"),
   volume: text("volume", { enum: ["small", "medium", "large"] }),
   difficulty: text("difficulty", { enum: ["low", "medium", "high"] }),
   // For kind=task: proposed pre-estimate. For kind=uncertain: proposed budget.

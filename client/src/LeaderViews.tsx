@@ -21,6 +21,7 @@ groupFrameSum,
 groupPacksByCategory,
 memberBreakdown,
 orderPacksByChain,
+orderPoolForPull,
 orderTasksByChain,
 packDependents,
 packGanttRows,
@@ -47,14 +48,17 @@ ApprovalHistory,
 BUDGET_OPTIONS,
 BucketSelect,
 Card,
+CriteriaText,
 ESTIMATE_OPTIONS,
 ErrText,
 EvmPanel,
 FIELDS,
 GanttProgressChart,
+PoolBadges,
 Section,
 TaskMeta,
 TaskReadinessBadge,
+WaitingBadge,
 VolumeDifficultySelects,
 } from "./ui";
 
@@ -77,6 +81,9 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
   const [priority, setPriority] = useState<string>(String(t.priority));
   const [groupId, setGroupId] = useState<string>(t.groupId != null ? String(t.groupId) : "");
   const [pred, setPred] = useState<string>(t.predecessorId != null ? String(t.predecessorId) : "");
+  const [criteria, setCriteria] = useState(t.completionCriteria ?? "");
+  const [waitingFor, setWaitingFor] = useState(t.waitingFor ?? "");
+  const [waitingSince, setWaitingSince] = useState(t.waitingSince ?? "");
   const groups = props.state.groups.filter((g) => g.projectId === t.projectId);
   const dependents = taskDependents(props.state, t.id);
   const effectiveGroupId = groupId === "" ? null : Number(groupId);
@@ -99,6 +106,9 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
         priority: Math.max(1, Math.min(999, Number(priority) || 100)),
         groupId: groupId === "" ? null : Number(groupId),
         predecessorId: predValue === "" ? null : Number(predValue),
+        completionCriteria: criteria.trim() === "" ? null : criteria.trim(),
+        waitingFor: waitingSince === "" ? null : waitingFor.trim() || null,
+        waitingSince: waitingSince === "" ? null : waitingSince,
       }),
     onSuccess: () => {
       refresh();
@@ -123,6 +133,42 @@ function TaskEditForm(props: { state: State; task: Task; onDone: () => void }) {
           onChange={(e) => setTitle(e.target.value)}
         />
       </label>
+      <label className="mt-2 block">
+        <span className="text-xs text-[var(--dim)]">{tr("common.completionCriteria")}</span>
+        <textarea
+          {...FIELDS.updateTask.completionCriteria}
+          aria-label={tr("common.completionCriteriaAria")}
+          className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+          rows={2}
+          value={criteria}
+          onChange={(e) => setCriteria(e.target.value)}
+          placeholder={tr("common.completionCriteriaPh")}
+        />
+      </label>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className="text-xs text-[var(--dim)]">{tr("common.waitingFor")}</span>
+          <input
+            {...FIELDS.updateTask.waitingFor}
+            aria-label={tr("common.waitingFor")}
+            className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            value={waitingFor}
+            onChange={(e) => setWaitingFor(e.target.value)}
+            placeholder={tr("common.waitingForPh")}
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs text-[var(--dim)]">{tr("common.waitingSince")}</span>
+          <input
+            {...FIELDS.updateTask.waitingSince}
+            aria-label={tr("common.waitingSince")}
+            type="date"
+            className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            value={waitingSince}
+            onChange={(e) => setWaitingSince(e.target.value)}
+          />
+        </label>
+      </div>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <VolumeDifficultySelects
           volume={volume}
@@ -225,6 +271,7 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
   const [pre, setPre] = useState("0.5");
   const [priority, setPriority] = useState("100");
   const [pred, setPred] = useState("");
+  const [criteria, setCriteria] = useState("");
   const predOptions = props.state.tasks.filter(
     (x) => x.projectId === props.projectId && (x.groupId ?? null) === props.groupId,
   );
@@ -239,11 +286,13 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
         preEstimate: Number(pre),
         priority: Math.max(1, Math.min(999, Number(priority) || 100)),
         predecessorId: pred === "" ? null : Number(pred),
+        completionCriteria: criteria.trim() === "" ? null : criteria.trim(),
       }),
     onSuccess: () => {
       refresh();
       setTitle("");
       setPred("");
+      setCriteria("");
       setOpen(false);
     },
     onError: (e) => setErr(e.message),
@@ -269,6 +318,18 @@ function AddTaskForm(props: { state: State; projectId: number; groupId: number |
           className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <label className="mt-2 block">
+        <span className="text-xs text-[var(--dim)]">{t("common.completionCriteria")}</span>
+        <textarea
+          {...FIELDS.createTask.completionCriteria}
+          aria-label={t("common.completionCriteriaAria")}
+          className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+          rows={2}
+          value={criteria}
+          onChange={(e) => setCriteria(e.target.value)}
+          placeholder={t("common.completionCriteriaPh")}
         />
       </label>
       <div className="mt-2 grid grid-cols-2 gap-2">
@@ -345,6 +406,7 @@ function GroupCard(props: { state: State; group: Group }) {
   const [editTaskId, setEditTaskId] = useState<number | null>(null);
   const [name, setName] = useState(g.name);
   const [category, setCategory] = useState(g.category ?? "");
+  const [acceptance, setAcceptance] = useState(g.acceptanceCriteria ?? "");
   const [frame, setFrame] = useState(String(g.frame));
   const [due, setDue] = useState(g.dueDate ?? "");
   const [pred, setPred] = useState(g.predecessorId != null ? String(g.predecessorId) : "");
@@ -382,6 +444,7 @@ function GroupCard(props: { state: State; group: Group }) {
         id: g.id,
         name: name.trim(),
         category: category.trim() === "" ? null : category.trim(),
+        acceptanceCriteria: acceptance.trim() === "" ? null : acceptance.trim(),
         frame: Number(frame),
         dueDate: due === "" ? null : due,
         predecessorId: pred === "" ? null : Number(pred),
@@ -437,6 +500,10 @@ function GroupCard(props: { state: State; group: Group }) {
           {tr("leader.editPack")}
         </button>
       </div>
+      <CriteriaText
+        label={g.acceptanceCriteria ? tr("common.acceptanceCriteriaLine", { text: g.acceptanceCriteria }) : ""}
+        text={g.acceptanceCriteria}
+      />
       {over ? (
         <p className="mt-1 rounded-md border border-[var(--danger)] px-2 py-1 text-sm font-bold text-[var(--danger)]">
           {tr("leader.overSignal", {
@@ -582,6 +649,18 @@ function GroupCard(props: { state: State; group: Group }) {
               </select>
             </label>
           </div>
+          <label className="mt-2 block">
+            <span className="text-xs text-[var(--dim)]">{tr("common.acceptanceCriteria")}</span>
+            <textarea
+              {...FIELDS.updateGroup.acceptanceCriteria}
+              aria-label={tr("common.acceptanceCriteriaAria")}
+              className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+              rows={2}
+              value={acceptance}
+              onChange={(e) => setAcceptance(e.target.value)}
+              placeholder={tr("common.acceptanceCriteriaPh")}
+            />
+          </label>
           <ErrText text={err} />
           <div className="mt-2 flex gap-2">
             <button
@@ -617,6 +696,11 @@ function GroupCard(props: { state: State; group: Group }) {
             </div>
             <TaskMeta task={t} />
             <TaskReadinessBadge state={props.state} task={t} />
+            <WaitingBadge task={t} />
+            <CriteriaText
+              label={t.completionCriteria ? tr("common.completionCriteriaLine", { text: t.completionCriteria }) : ""}
+              text={t.completionCriteria}
+            />
             {t.assigneeId != null ? (
               <span className="text-xs text-[var(--dim)]">
                 {tr("common.assignee", {
@@ -730,6 +814,7 @@ export function GroupsView(props: { state: State; projectId: number }) {
   const [err, setErr] = useState<string | null>(null);
   const [gName, setGName] = useState("");
   const [gCategory, setGCategory] = useState("");
+  const [gAcceptance, setGAcceptance] = useState("");
   const [gFrame, setGFrame] = useState("3");
   const [gDue, setGDue] = useState("");
   const [gPred, setGPred] = useState("");
@@ -745,8 +830,12 @@ export function GroupsView(props: { state: State; projectId: number }) {
   const hasCategories = groups.some((g) => g.category != null);
   const categorySections = hasCategories ? groupPacksByCategory(groups) : [];
   const packStatus = packStatusById(props.state, props.projectId, todayStr());
-  const poolTasks = orderTasksByChain(
-    props.state.tasks.filter((t) => t.projectId === props.projectId && t.groupId == null),
+  const poolTasks = orderPoolForPull(
+    props.state,
+    props.state.tasks.filter(
+      (t) => t.projectId === props.projectId && t.groupId == null && t.status === "pool",
+    ),
+    todayStr(),
   );
   const uncertains = props.state.uncertainWorks.filter((u) => u.projectId === props.projectId);
   const createGroup = useMutation({
@@ -755,6 +844,7 @@ export function GroupsView(props: { state: State; projectId: number }) {
         projectId: props.projectId,
         name: gName.trim(),
         category: gCategory.trim() === "" ? null : gCategory.trim(),
+        acceptanceCriteria: gAcceptance.trim() === "" ? null : gAcceptance.trim(),
         frame: Number(gFrame),
         dueDate: gDue === "" ? null : gDue,
         predecessorId: gPred === "" ? null : Number(gPred),
@@ -763,6 +853,7 @@ export function GroupsView(props: { state: State; projectId: number }) {
       refresh();
       setGName("");
       setGCategory("");
+      setGAcceptance("");
       setGPred("");
     },
     onError: (e) => setErr(e.message),
@@ -847,6 +938,18 @@ export function GroupsView(props: { state: State; projectId: number }) {
               </datalist>
             </label>
           </div>
+          <label className="mt-2 block">
+            <span className="text-xs text-[var(--dim)]">{tr("common.acceptanceCriteria")}</span>
+            <textarea
+              {...FIELDS.createGroup.acceptanceCriteria}
+              aria-label={tr("common.acceptanceCriteriaAria")}
+              className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+              rows={2}
+              value={gAcceptance}
+              onChange={(e) => setGAcceptance(e.target.value)}
+              placeholder={tr("common.acceptanceCriteriaPh")}
+            />
+          </label>
           <ErrText text={err} />
           <button
             type="button"
@@ -929,6 +1032,12 @@ export function GroupsView(props: { state: State; projectId: number }) {
                   </div>
                   <TaskMeta task={t} />
                   <TaskReadinessBadge state={props.state} task={t} />
+                  <WaitingBadge task={t} />
+                  <PoolBadges state={props.state} task={t} />
+                  <CriteriaText
+                    label={t.completionCriteria ? tr("common.completionCriteriaLine", { text: t.completionCriteria }) : ""}
+                    text={t.completionCriteria}
+                  />
                   {editPoolId === t.id ? (
                     <TaskEditForm state={props.state} task={t} onDone={() => setEditPoolId(null)} />
                   ) : null}
@@ -1062,6 +1171,10 @@ function PendingApprovalCard(props: {
         </span>
       </p>
       <p className="mt-0.5 text-xs text-[var(--dim)]">{approvalMeta(props.state, a)}</p>
+      <CriteriaText
+        label={a.completionCriteria ? t("common.completionCriteriaLine", { text: a.completionCriteria }) : ""}
+        text={a.completionCriteria}
+      />
       <ApprovalHistory state={props.state} approval={a} />
       <label className="mt-3 block">
         <span className="text-xs text-[var(--dim)]">{t("leader.decisionComment")}</span>
@@ -1166,6 +1279,10 @@ export function ApprovalsView(props: { state: State }) {
                   </span>
                 </p>
                 <p className="mt-0.5 text-xs text-[var(--dim)]">{approvalMeta(props.state, a)}</p>
+                <CriteriaText
+                  label={a.completionCriteria ? t("common.completionCriteriaLine", { text: a.completionCriteria }) : ""}
+                  text={a.completionCriteria}
+                />
                 <ApprovalHistory state={props.state} approval={a} />
               </Card>
             ))}
@@ -1491,6 +1608,10 @@ export function ProjectView(props: { state: State; projectId: number; showDataTr
                         <span className="text-sm font-bold text-[var(--danger)]">{t("leader.overFrame")}</span>
                       ) : null}
                     </div>
+                    <CriteriaText
+                      label={g.acceptanceCriteria ? t("common.acceptanceCriteriaLine", { text: g.acceptanceCriteria }) : ""}
+                      text={g.acceptanceCriteria}
+                    />
                     <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-alt)]">
                       <div
                         className="h-full rounded-full bg-[var(--accent)]"
@@ -1725,6 +1846,7 @@ export function MembersView(props: { state: State }) {
                         <span className="text-sm text-[var(--text)]">{task.title}</span>
                         <br />
                         <TaskMeta task={task} />
+                        <WaitingBadge task={task} />
                         <span className="text-xs text-[var(--dim)]">
                           {task.plannedDate ? `${t("ui.metaSep")}${task.plannedDate}` : ""}
                           {task.status ? `${t("ui.metaSep")}${statusLabels()[task.status]}` : ""}
