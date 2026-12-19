@@ -64,6 +64,13 @@
       "when": 1797682876661,
       "tag": "0009_criteria_waiting_interruption",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797683243381,
+      "tag": "0010_loe_graduation",
+      "breakpoints": true
     }
   ]
 }

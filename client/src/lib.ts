@@ -13,6 +13,7 @@ export type Group = State["groups"][number];
 export type Task = State["tasks"][number];
 export type DayBucket = State["dayBuckets"][number];
 export type Uncertain = State["uncertainWorks"][number];
+export type UncertainEvent = State["uncertainEvents"][number];
 export type Approval = State["approvals"][number];
 export type ApprovalRound = State["approvalRounds"][number];
 export type FrameChange = State["frameChanges"][number];
@@ -23,6 +24,33 @@ export function frameChangesOf(state: State, groupId: number): FrameChange[] {
   return state.frameChanges
     .filter((c) => c.groupId === groupId)
     .sort((a, b) => a.id - b.id);
+}
+
+/** Budget-decision history of one uncertain work item, oldest first. */
+export function uncertainEventsOf(state: State, uncertainId: number): UncertainEvent[] {
+  return state.uncertainEvents
+    .filter((e) => e.uncertainId === uncertainId)
+    .sort((a, b) => a.id - b.id);
+}
+
+/**
+ * True when an active LOE item has used up its budget: the trigger to
+ * choose graduate / extend / quit. The budget never extends itself,
+ * and recording consumption past the budget stays possible (actuals
+ * are facts) — the prompt simply stays until a decision is made.
+ */
+export function uncertainBudgetReached(u: Uncertain): boolean {
+  return u.status === "active" && u.consumed >= u.budget;
+}
+
+/** Unspent budget that would be handed back by graduating/quitting now. */
+export function uncertainRemaining(u: Uncertain): number {
+  return Math.max(0, u.budget - u.consumed);
+}
+
+/** The LOE item a task graduated from, if any (reverse of the link). */
+export function graduatedFrom(state: State, taskId: number): Uncertain | undefined {
+  return state.uncertainWorks.find((u) => u.convertedTaskId === taskId);
 }
 
 /* ---------------- Working calendar ---------------- */

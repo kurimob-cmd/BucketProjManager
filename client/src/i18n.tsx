@@ -468,12 +468,8 @@ const leaderJa = {
   "leader.deletePack": "パックを削除（タスクはプールへ）",
   "leader.packEmpty":
     "まだ中身がありません。パックの開始直前に、リーダーとメンバーでタスクへ落とし込みます。",
-  "leader.budgetReached": "予算到達：見通しを立てて通常タスクへ変換するか再評価を",
+  "leader.budgetReached": "予算到達：卒業／延長／やめる を決めてください",
   "leader.consumed": "消費",
-  "leader.markConverted": "通常タスクへ変換済みにする",
-  "leader.finish": "終了",
-  "leader.statusConverted": "変換済み",
-  "leader.statusFinished": "終了",
   "leader.packsSection": "パック（成果物）",
   "leader.duePacksOnly": "期日（パックにだけ付く）",
   "leader.predPack": "先行パック（任意）",
@@ -492,7 +488,7 @@ const leaderJa = {
   "leader.poolEmpty": "プールは空です。",
   "leader.uncertainSection": "不確実作業（予算制・LOE）",
   "leader.uncertainNote":
-    "見積もりではなく予算で管理します（上限3バケット）。EVMの進捗には含めず、予算消費だけを追います。",
+    "見積もりではなく予算で管理します（上限3バケット）。EVMの進捗には含めず、予算消費だけを追います。予算を使い切ったら自動では延長せず、卒業（通常タスクへ変換）／延長（予算追加・履歴に残る）／やめる のどれにするか決めます。",
   "leader.uncertainNone": "不確実作業はありません。",
   "leader.uncertainTitle": "件名（調査など）",
   "leader.uncertainTitleAria": "不確実作業の件名",
@@ -609,12 +605,8 @@ const leaderEn: Record<keyof typeof leaderJa, string> = {
   "leader.deletePack": "Delete pack (tasks move to the pool)",
   "leader.packEmpty":
     "No contents yet. Just before the pack starts, leader and members break it down into tasks.",
-  "leader.budgetReached": "Budget reached: re-evaluate, or convert to regular tasks once the outlook is clear",
+  "leader.budgetReached": "Budget reached: choose graduate / extend / quit",
   "leader.consumed": "Consumed",
-  "leader.markConverted": "Mark as converted to regular tasks",
-  "leader.finish": "Finish",
-  "leader.statusConverted": "Converted",
-  "leader.statusFinished": "Finished",
   "leader.packsSection": "Packs (Deliverables)",
   "leader.duePacksOnly": "Due date (set on packs only)",
   "leader.predPack": "Predecessor pack (optional)",
@@ -633,7 +625,7 @@ const leaderEn: Record<keyof typeof leaderJa, string> = {
   "leader.poolEmpty": "The pool is empty.",
   "leader.uncertainSection": "Uncertain Work (budget-based, LOE)",
   "leader.uncertainNote":
-    "Managed by budget rather than estimates (max 3 buckets). Excluded from EVM progress; only budget consumption is tracked.",
+    "Managed by budget rather than estimates (max 3 buckets). Excluded from EVM progress; only budget consumption is tracked. When the budget runs out it is never extended automatically — you choose to graduate (convert to a regular task), extend (add budget, recorded in history), or quit.",
   "leader.uncertainNone": "No uncertain work.",
   "leader.uncertainTitle": "Title (e.g. an investigation)",
   "leader.uncertainTitleAria": "Uncertain work title",
@@ -905,6 +897,102 @@ const calEn: Record<keyof typeof calJa, string> = {
   "cal.resetDefault": "Reset to default",
 };
 
+/* ---------------- LOE graduation ---------------- */
+
+const loeJa = {
+  "loe.decideToggle": "卒業／延長／やめる",
+  "loe.reachedTitle": "予算を使い切りました",
+  "loe.reachedNote":
+    "自動では延長されません。「卒業させる／延長する／やめる」のどれにするか決めてください。",
+  "loe.criteriaTitle": "卒業の目安（例）",
+  "loe.criteria1": "判断材料が揃った",
+  "loe.criteria2": "再現条件が分かった",
+  "loe.criteria3": "1バケット以下に割れるようになった",
+  "loe.criteriaNote":
+    "条件はチームで決めてください。目安は強制ではありません。予算が残っていても卒業・終了できます。",
+  "loe.graduate": "卒業させる",
+  "loe.extend": "延長する",
+  "loe.quit": "やめる",
+  "loe.extendLeaderOnly":
+    "延長（予算の追加）はリーダーが決めます。卒業・やめるは担当者も選べます。",
+  "loe.finding": "調査結果（1行）",
+  "loe.findingPh": "例：再現条件はキャッシュ競合。修正は1バケット以下に割れる",
+  "loe.findingOptional": "調査結果（1行・任意）",
+  "loe.taskTitle": "変換先タスク名",
+  "loe.taskGoesToPack": "変換先タスクはパック「{name}」に入ります（プール状態）。",
+  "loe.taskGoesToPool": "変換先タスクはプールに入ります。",
+  "loe.returnedWill": "残り予算 {v} は返却されます。",
+  "loe.returnedNone": "残り予算はありません（返却 0）。",
+  "loe.graduateSubmit": "卒業して通常タスクにする",
+  "loe.extendAmount": "追加する予算",
+  "loe.extendNote":
+    "予算 {budget} → {next} になります。誰が・いつ・いくつ追加したか履歴に残ります。",
+  "loe.extendSubmit": "予算を追加して延長する",
+  "loe.quitNote": "終了として記録します。変換先タスクは作られません。",
+  "loe.quitSubmit": "やめて終了する",
+  "loe.close": "閉じる",
+  "loe.statusGraduated": "卒業済み",
+  "loe.statusQuit": "終了（やめた）",
+  "loe.findingLine": "調査結果：{text}",
+  "loe.convertedTo": "変換先タスク「{title}」",
+  "loe.returnedLine": "返却した予算 {v}",
+  "loe.history": "予算の履歴（{count}件）",
+  "loe.historyExtended": "{when}　{name} が +{amount} 追加（予算 {budget}）",
+  "loe.historyGraduated": "{when}　{name} が卒業（返却 {amount}）",
+  "loe.historyQuit": "{when}　{name} がやめた（返却 {amount}）",
+  "loe.unknownActor": "不明",
+  "loe.graduatedFrom": "LOE「{title}」から卒業",
+  "loe.needFinding": "調査結果を1行入力してください",
+  "loe.needTaskTitle": "変換先タスク名を入力してください",
+};
+
+const loeEn: Record<keyof typeof loeJa, string> = {
+  "loe.decideToggle": "Graduate / extend / quit",
+  "loe.reachedTitle": "Budget used up",
+  "loe.reachedNote":
+    "It is never extended automatically. Choose one: graduate, extend, or quit.",
+  "loe.criteriaTitle": "Graduation guideposts (examples)",
+  "loe.criteria1": "Enough material to decide",
+  "loe.criteria2": "Reproduction conditions are known",
+  "loe.criteria3": "It can now be split into tasks of 1 bucket or less",
+  "loe.criteriaNote":
+    "The team sets its own conditions; these guideposts are not enforced. You can graduate or finish while budget remains.",
+  "loe.graduate": "Graduate",
+  "loe.extend": "Extend",
+  "loe.quit": "Quit",
+  "loe.extendLeaderOnly":
+    "Extending (adding budget) is the leader's call. The assignee can also choose to graduate or quit.",
+  "loe.finding": "Finding (one line)",
+  "loe.findingPh": "e.g. Cause is a cache race; the fix splits into ≤1 bucket",
+  "loe.findingOptional": "Finding (one line, optional)",
+  "loe.taskTitle": "Converted task title",
+  "loe.taskGoesToPack": "The converted task goes into pack \"{name}\" (pool status).",
+  "loe.taskGoesToPool": "The converted task goes into the pool.",
+  "loe.returnedWill": "The remaining budget {v} will be handed back.",
+  "loe.returnedNone": "No budget remains (0 handed back).",
+  "loe.graduateSubmit": "Graduate into a regular task",
+  "loe.extendAmount": "Budget to add",
+  "loe.extendNote":
+    "Budget {budget} → {next}. Who added how much, and when, stays in the history.",
+  "loe.extendSubmit": "Add budget and extend",
+  "loe.quitNote": "Recorded as finished. No converted task is created.",
+  "loe.quitSubmit": "Quit and finish",
+  "loe.close": "Close",
+  "loe.statusGraduated": "Graduated",
+  "loe.statusQuit": "Finished (quit)",
+  "loe.findingLine": "Finding: {text}",
+  "loe.convertedTo": "Converted task \"{title}\"",
+  "loe.returnedLine": "Budget handed back: {v}",
+  "loe.history": "Budget history ({count})",
+  "loe.historyExtended": "{when}  {name} added +{amount} (budget {budget})",
+  "loe.historyGraduated": "{when}  {name} graduated (handed back {amount})",
+  "loe.historyQuit": "{when}  {name} quit (handed back {amount})",
+  "loe.unknownActor": "Unknown",
+  "loe.graduatedFrom": "Graduated from LOE \"{title}\"",
+  "loe.needFinding": "Please enter a one-line finding",
+  "loe.needTaskTitle": "Please enter the converted task title",
+};
+
 /* ---------------- assembly ---------------- */
 
 const ja = {
@@ -916,6 +1004,7 @@ const ja = {
   ...leaderJa,
   ...memberJa,
   ...calJa,
+  ...loeJa,
 } as const;
 
 export type MsgKey = keyof typeof ja;
@@ -929,6 +1018,7 @@ const en: Record<MsgKey, string> = {
   ...leaderEn,
   ...memberEn,
   ...calEn,
+  ...loeEn,
 };
 
 const DICTS: Record<Lang, Record<MsgKey, string>> = { ja, en };

@@ -73,6 +73,7 @@ if (force) {
   await db.delete(schema.approvalRounds);
   await db.delete(schema.approvalRequests);
   await db.delete(schema.packFrameChanges);
+  await db.delete(schema.uncertainEvents);
   await db.delete(schema.uncertainWorks);
   await db.delete(schema.tasks);
   await db.delete(schema.dayBuckets);

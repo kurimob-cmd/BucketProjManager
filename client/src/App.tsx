@@ -561,7 +561,7 @@ export function App() {
               <AlertsBanner alerts={alerts} />
             ) : null}
             {leaderTab === "groups" && selectedProjectId != null ? (
-              <GroupsView state={state} projectId={selectedProjectId} />
+              <GroupsView state={state} projectId={selectedProjectId} meId={me?.id ?? 0} />
             ) : null}
             {leaderTab === "approvals" ? <ApprovalsView state={state} /> : null}
             {leaderTab === "lightning" && selectedProjectId != null ? (

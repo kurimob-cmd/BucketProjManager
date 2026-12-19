@@ -27,6 +27,7 @@
   --dim: #57636c;
   --border: #ddd6c8;
   --accent: #b45309;
+  --on-accent: #ffffff;
   --accent-ink: #92400e;
   --danger: #a83a0b;
   --ok: #33652e;
@@ -47,6 +48,7 @@
     --dim: #9aa7ae;
     --border: #3a4a54;
     --accent: #f0a13c;
+    --on-accent: #141a1e;
     --accent-ink: #f5c877;
     --danger: #f0835a;
     --ok: #8fce84;

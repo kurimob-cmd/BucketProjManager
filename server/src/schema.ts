@@ -147,13 +147,55 @@ export const uncertainWorks = sqliteTable("uncertain_works", {
     .references(() => projects.id),
   groupId: integer("group_id").references(() => bucketGroups.id),
   title: text("title").notNull(),
-  // Budget cap in buckets (max 3). Not an estimate.
+  // Budget cap in buckets (max 3 at creation; a leader may extend it,
+  // each extension is recorded in uncertainEvents). Not an estimate.
+  // The budget is never extended automatically: when consumption
+  // reaches it, the team explicitly chooses to graduate the work to a
+  // regular task, extend the budget, or quit.
   budget: real("budget").notNull(),
   consumed: real("consumed").notNull().default(0),
   assigneeId: integer("assignee_id").references(() => members.id),
+  // "converted" = graduated to a regular task, "done" = quit/finished
+  // without conversion. Both are terminal decisions recorded in
+  // uncertainEvents; there is no direct status flip anymore.
   status: text("status", { enum: ["active", "converted", "done"] })
     .notNull()
     .default("active"),
+  // One-line finding left at graduation (required) or quitting
+  // (optional): what the investigation established. Null while active
+  // (and for items closed before this column existed).
+  finding: text("finding"),
+  // The regular task created at graduation; the LOE <-> task link.
+  // Plain integer like tasks.parentTaskId (kept app-level); cleared
+  // when that task is deleted.
+  convertedTaskId: integer("converted_task_id"),
+  // Unspent budget handed back at graduation/quitting
+  // (max(0, budget - consumed) at decision time). Null while active.
+  returnedBudget: real("returned_budget"),
+  createdAt: createdAt(),
+});
+
+// Append-only history of an uncertain work item's budget decisions:
+// extensions (who added how much, and the budget afterwards),
+// graduation and quitting (finding, returned budget, converted task).
+// The tool only provides the trigger — when consumption reaches the
+// budget the team chooses; nothing here extends a budget on its own.
+// Items created before this table simply have no rows.
+export const uncertainEvents = sqliteTable("uncertain_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  uncertainId: integer("uncertain_id")
+    .notNull()
+    .references(() => uncertainWorks.id),
+  kind: text("kind", { enum: ["extended", "graduated", "quit"] }).notNull(),
+  // extended: buckets added. graduated/quit: buckets returned.
+  amount: real("amount"),
+  // Budget after the event (extensions raise it; closing keeps it).
+  budgetAfter: real("budget_after"),
+  // Snapshot of the one-line finding for graduated/quit events.
+  finding: text("finding"),
+  // Task created by a graduation event.
+  convertedTaskId: integer("converted_task_id"),
+  actorId: integer("actor_id").references(() => members.id),
   createdAt: createdAt(),
 });
 

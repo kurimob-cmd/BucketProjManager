@@ -53,11 +53,13 @@ ESTIMATE_OPTIONS,
 ErrText,
 EvmPanel,
 FIELDS,
+GraduatedFromLine,
 GanttProgressChart,
 PoolBadges,
 Section,
 TaskMeta,
 TaskReadinessBadge,
+UncertainDecision,
 WaitingBadge,
 VolumeDifficultySelects,
 } from "./ui";
@@ -701,6 +703,7 @@ function GroupCard(props: { state: State; group: Group }) {
               label={t.completionCriteria ? tr("common.completionCriteriaLine", { text: t.completionCriteria }) : ""}
               text={t.completionCriteria}
             />
+            <GraduatedFromLine state={props.state} taskId={t.id} />
             {t.assigneeId != null ? (
               <span className="text-xs text-[var(--dim)]">
                 {tr("common.assignee", {
@@ -723,13 +726,13 @@ function GroupCard(props: { state: State; group: Group }) {
   );
 }
 
-function UncertainRow(props: { state: State; id: number }) {
+function UncertainRow(props: { state: State; id: number; meId: number }) {
   const { t } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
   const u = props.state.uncertainWorks.find((x) => x.id === props.id);
   const upd = useMutation({
-    mutationFn: async (args: { consumed?: number; status?: "active" | "converted" | "done" }) =>
+    mutationFn: async (args: { consumed?: number }) =>
       await api.updateUncertain({ id: props.id, ...args }),
     onSuccess: refresh,
     onError: (e) => setErr(e.message),
@@ -762,7 +765,7 @@ function UncertainRow(props: { state: State; id: number }) {
           {t("leader.consumed")}
           <select
             aria-label={t("common.consumedAria", { title: u.title })}
-            className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
+            className="min-h-[44px] rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
             value={String(u.consumed)}
             onChange={(e) => upd.mutate({ consumed: Number(e.target.value) })}
           >
@@ -773,42 +776,21 @@ function UncertainRow(props: { state: State; id: number }) {
             ))}
           </select>
         </label>
-        {u.status === "active" ? (
-          <>
-            <button
-              type="button"
-              className="rounded-md border border-[var(--border)] px-2 py-1 text-xs text-[var(--text)]"
-              onClick={() => upd.mutate({ status: "converted" })}
-            >
-              {t("leader.markConverted")}
-            </button>
-            <button
-              type="button"
-              className="rounded-md border border-[var(--border)] px-2 py-1 text-xs text-[var(--text)]"
-              onClick={() => upd.mutate({ status: "done" })}
-            >
-              {t("leader.finish")}
-            </button>
-          </>
-        ) : (
-          <span className="text-xs text-[var(--dim)]">
-            {u.status === "converted" ? t("leader.statusConverted") : t("leader.statusFinished")}
-          </span>
-        )}
         <button
           type="button"
-          className="ml-auto text-xs text-[var(--danger)]"
+          className="ml-auto min-h-[44px] px-2 text-xs text-[var(--danger)]"
           onClick={() => del.mutate()}
         >
           {t("common.delete")}
         </button>
       </div>
+      <UncertainDecision state={props.state} uncertain={u} meId={props.meId} isLeader />
       <ErrText text={err} />
     </li>
   );
 }
 
-export function GroupsView(props: { state: State; projectId: number }) {
+export function GroupsView(props: { state: State; projectId: number; meId: number }) {
   const { t: tr } = useLang();
   const refresh = useRefresh();
   const [err, setErr] = useState<string | null>(null);
@@ -1038,6 +1020,7 @@ export function GroupsView(props: { state: State; projectId: number }) {
                     label={t.completionCriteria ? tr("common.completionCriteriaLine", { text: t.completionCriteria }) : ""}
                     text={t.completionCriteria}
                   />
+                  <GraduatedFromLine state={props.state} taskId={t.id} />
                   {editPoolId === t.id ? (
                     <TaskEditForm state={props.state} task={t} onDone={() => setEditPoolId(null)} />
                   ) : null}
@@ -1055,7 +1038,7 @@ export function GroupsView(props: { state: State; projectId: number }) {
           {uncertains.length > 0 ? (
             <ul className="divide-y divide-[var(--border)]">
               {uncertains.map((u) => (
-                <UncertainRow key={u.id} state={props.state} id={u.id} />
+                <UncertainRow key={u.id} state={props.state} id={u.id} meId={props.meId} />
               ))}
             </ul>
           ) : (

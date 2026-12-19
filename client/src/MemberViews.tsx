@@ -35,12 +35,14 @@ CriteriaText,
 ESTIMATE_OPTIONS,
 ErrText,
 FIELDS,
+GraduatedFromLine,
 InterruptionRateLine,
 PoolBadges,
 REESTIMATE_OPTIONS,
 Section,
 TaskMeta,
 TaskReadinessBadge,
+UncertainDecision,
 WaitingBadge,
 VolumeDifficultySelects,
 } from "./ui";
@@ -127,6 +129,7 @@ function MyTaskRow(props: { state: State; task: Task; date: string }) {
         label={t.completionCriteria ? tr("common.completionCriteriaLine", { text: t.completionCriteria }) : ""}
         text={t.completionCriteria}
       />
+      <GraduatedFromLine state={props.state} taskId={t.id} />
       {t.status === "assigned" ? (
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap items-end gap-2">
@@ -306,6 +309,7 @@ function PoolRow(props: { state: State; task: Task; memberId: number; date: stri
         label={t.completionCriteria ? tr("common.completionCriteriaLine", { text: t.completionCriteria }) : ""}
         text={t.completionCriteria}
       />
+      <GraduatedFromLine state={props.state} taskId={t.id} />
       <div className="mt-1 flex flex-wrap items-end gap-2">
         <div className="w-28">
           <BucketSelect
@@ -745,31 +749,44 @@ export function MyBucketView(props: { state: State; me: Member }) {
           <Card>
             <ul className="divide-y divide-[var(--border)]">
               {myUncertain.map((u) => (
-                <li key={u.id} className="flex flex-wrap items-center gap-2 py-2">
-                  <span className="text-sm text-[var(--text)]">{u.title}</span>
-                  <span className="num text-xs text-[var(--dim)]">
-                    {t("common.budgetConsumed", {
-                      budget: fmtB(u.budget),
-                      consumed: fmtB(u.consumed),
-                    })}
-                  </span>
-                  <label className="ml-auto flex items-center gap-1 text-xs text-[var(--dim)]">
-                    {t("member.recordConsumption")}
-                    <select
-                      aria-label={t("common.consumedAria", { title: u.title })}
-                      className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
-                      value={String(u.consumed)}
-                      onChange={(e) =>
-                        updUncertain.mutate({ id: u.id, consumed: Number(e.target.value) })
-                      }
-                    >
-                      {ACTUAL_OPTIONS.concat([3.5, 4, 4.5, 5]).map((o) => (
-                        <option key={o} value={String(o)}>
-                          {fmtB(o)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                <li key={u.id} className="py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm text-[var(--text)]">{u.title}</span>
+                    <span className="num text-xs text-[var(--dim)]">
+                      {t("common.budgetConsumed", {
+                        budget: fmtB(u.budget),
+                        consumed: fmtB(u.consumed),
+                      })}
+                    </span>
+                    {u.consumed >= u.budget ? (
+                      <span className="text-xs font-bold text-[var(--danger)]">
+                        {t("loe.reachedTitle")}
+                      </span>
+                    ) : null}
+                    <label className="ml-auto flex items-center gap-1 text-xs text-[var(--dim)]">
+                      {t("member.recordConsumption")}
+                      <select
+                        aria-label={t("common.consumedAria", { title: u.title })}
+                        className="min-h-[44px] rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-sm text-[var(--text)]"
+                        value={String(u.consumed)}
+                        onChange={(e) =>
+                          updUncertain.mutate({ id: u.id, consumed: Number(e.target.value) })
+                        }
+                      >
+                        {ACTUAL_OPTIONS.concat([3.5, 4, 4.5, 5]).map((o) => (
+                          <option key={o} value={String(o)}>
+                            {fmtB(o)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <UncertainDecision
+                    state={props.state}
+                    uncertain={u}
+                    meId={props.me.id}
+                    isLeader={isLeader}
+                  />
                 </li>
               ))}
             </ul>

@@ -52,6 +52,9 @@ const DOMAIN_TABLES: Array<{ key: string; table: SQLiteTable }> = [
   { key: "tasks", table: schema.tasks },
   { key: "dayBuckets", table: schema.dayBuckets },
   { key: "uncertainWorks", table: schema.uncertainWorks },
+  // Added with LOE graduation; older export files simply lack this
+  // key and import as an empty history (see parseImport).
+  { key: "uncertainEvents", table: schema.uncertainEvents },
   { key: "approvalRequests", table: schema.approvalRequests },
   { key: "approvalRounds", table: schema.approvalRounds },
   { key: "packFrameChanges", table: schema.packFrameChanges },
@@ -64,6 +67,7 @@ const DELETE_ORDER: SQLiteTable[] = [
   schema.approvalRounds,
   schema.packFrameChanges,
   schema.approvalRequests,
+  schema.uncertainEvents,
   schema.uncertainWorks,
   schema.tasks,
   schema.dayBuckets,

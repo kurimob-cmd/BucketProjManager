@@ -2,6 +2,8 @@
 // EVM panel, lightning-line and accuracy charts, alert banner.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "./api";
 import {
 CartesianGrid,
 Line,
@@ -29,11 +31,15 @@ poolAgeDays,
 progressStatusLabels,
 waitingDays,
 projectEvm,
+graduatedFrom,
 roundsOf,
 shiftDate,
 statusLabels,
 taskReadiness,
 todayStr,
+uncertainBudgetReached,
+uncertainEventsOf,
+uncertainRemaining,
 volumeLabels,
 type Alert,
 type Approval,
@@ -42,6 +48,7 @@ type GanttRow,
 type ProgressStatus,
 type State,
 type Task,
+type Uncertain,
 } from "./lib";
 
 export const FIELDS = actionFields<typeof Actions>();
@@ -86,7 +93,7 @@ export function BucketSelect(props: {
       <span className="text-xs text-[var(--dim)]">{props.label}</span>
       <select
         aria-label={props.label}
-        className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+        className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
       >
@@ -119,7 +126,7 @@ export function VolumeDifficultySelects(props: {
         <span className="text-xs text-[var(--dim)]">{t("ui.volume")}</span>
         <select
           aria-label={t("ui.volume")}
-          className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+          className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
           value={props.volume}
           onChange={(e) => props.onVolume(e.target.value)}
         >
@@ -134,7 +141,7 @@ export function VolumeDifficultySelects(props: {
         <span className="text-xs text-[var(--dim)]">{t("ui.difficulty")}</span>
         <select
           aria-label={t("ui.difficulty")}
-          className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+          className="mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
           value={props.difficulty}
           onChange={(e) => props.onDifficulty(e.target.value)}
         >
@@ -773,6 +780,359 @@ export function AccuracyChart(props: { state: State; memberId: number }) {
           ))}
         </ul>
       ) : null}
+    </div>
+  );
+}
+
+/* ---------------- LOE graduation ---------------- */
+
+/**
+ * One-line link shown on a task that an LOE item graduated into:
+ * 「LOE「…」から卒業」 plus the finding, when present.
+ */
+export function GraduatedFromLine(props: { state: State; taskId: number }) {
+  const { t } = useLang();
+  const u = graduatedFrom(props.state, props.taskId);
+  if (!u) return null;
+  return (
+    <p className="mt-1 break-words rounded-md bg-[var(--surface-alt)] px-2 py-1 text-xs text-[var(--text)]">
+      {t("loe.graduatedFrom", { title: u.title })}
+      {u.finding ? ` — ${t("loe.findingLine", { text: u.finding })}` : ""}
+    </p>
+  );
+}
+
+const LOE_BTN =
+  "min-h-[44px] rounded-md border border-[var(--border)] px-3 py-2 text-sm text-[var(--text)]";
+const LOE_BTN_PRIMARY =
+  "min-h-[44px] rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50";
+const LOE_INPUT =
+  "mt-0.5 min-h-[44px] w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]";
+
+/**
+ * Graduate / extend / quit panel for one uncertain work (LOE) item.
+ *
+ * The tool only provides the trigger: when consumption reaches the
+ * budget the panel opens by itself and asks for a decision (the
+ * budget never extends on its own), and the graduation guideposts
+ * are shown as examples, never enforced. Graduating/quitting is
+ * open to the leader and the assignee; extending the budget is the
+ * leader's call (like a pack frame change). Closed items show the
+ * finding, the converted task, the handed-back budget and the
+ * decision history instead.
+ */
+export function UncertainDecision(props: {
+  state: State;
+  uncertain: Uncertain;
+  /** Logged-in member id, recorded as the decision actor. */
+  meId: number;
+  isLeader: boolean;
+}) {
+  const { t } = useLang();
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["state"] });
+  const u = props.uncertain;
+  const reached = uncertainBudgetReached(u);
+  const remaining = uncertainRemaining(u);
+  const events = uncertainEventsOf(props.state, u.id);
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"graduate" | "extend" | "quit" | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [finding, setFinding] = useState("");
+  const [taskTitle, setTaskTitle] = useState(u.title);
+  const [volume, setVolume] = useState("medium");
+  const [difficulty, setDifficulty] = useState("medium");
+  const [pre, setPre] = useState("0.5");
+  const [add, setAdd] = useState("1");
+
+  const onDone = () => {
+    refresh();
+    setMode(null);
+    setOpen(false);
+    setErr(null);
+  };
+  const graduate = useMutation({
+    mutationFn: async () =>
+      await api.graduateUncertain({
+        id: u.id,
+        finding: finding.trim(),
+        taskTitle: taskTitle.trim(),
+        volume: volume as Task["volume"],
+        difficulty: difficulty as Task["difficulty"],
+        preEstimate: Number(pre),
+        actorId: props.meId > 0 ? props.meId : null,
+      }),
+    onSuccess: onDone,
+    onError: (e) => setErr(e.message),
+  });
+  const extend = useMutation({
+    mutationFn: async () =>
+      await api.extendUncertain({ id: u.id, add: Number(add), actorId: props.meId > 0 ? props.meId : null }),
+    onSuccess: onDone,
+    onError: (e) => setErr(e.message),
+  });
+  const quit = useMutation({
+    mutationFn: async () =>
+      await api.quitUncertain({
+        id: u.id,
+        finding: finding.trim() === "" ? null : finding.trim(),
+        actorId: props.meId > 0 ? props.meId : null,
+      }),
+    onSuccess: onDone,
+    onError: (e) => setErr(e.message),
+  });
+  const pending = graduate.isPending || extend.isPending || quit.isPending;
+
+  const actorName = (actorId: number | null) =>
+    actorId != null
+      ? (props.state.members.find((m) => m.id === actorId)?.name ?? t("loe.unknownActor"))
+      : t("loe.unknownActor");
+  const history =
+    events.length > 0 ? (
+      <details className="mt-2">
+        <summary className="flex min-h-[44px] cursor-pointer items-center text-xs text-[var(--dim)]">
+          {t("loe.history", { count: events.length })}
+        </summary>
+        <ul className="space-y-1">
+          {events.map((e) => (
+            <li key={e.id} className="break-words text-xs text-[var(--dim)]">
+              {e.kind === "extended"
+                ? t("loe.historyExtended", {
+                    when: fmtDateTime(e.createdAt),
+                    name: actorName(e.actorId),
+                    amount: fmtB(e.amount),
+                    budget: fmtB(e.budgetAfter),
+                  })
+                : e.kind === "graduated"
+                  ? t("loe.historyGraduated", {
+                      when: fmtDateTime(e.createdAt),
+                      name: actorName(e.actorId),
+                      amount: fmtB(e.amount),
+                    })
+                  : t("loe.historyQuit", {
+                      when: fmtDateTime(e.createdAt),
+                      name: actorName(e.actorId),
+                      amount: fmtB(e.amount),
+                    })}
+              {e.finding ? ` — ${t("loe.findingLine", { text: e.finding })}` : ""}
+            </li>
+          ))}
+        </ul>
+      </details>
+    ) : null;
+
+  if (u.status !== "active") {
+    const converted =
+      u.convertedTaskId != null
+        ? props.state.tasks.find((x) => x.id === u.convertedTaskId)
+        : undefined;
+    return (
+      <div className="mt-1">
+        <p className="text-xs font-bold text-[var(--dim)]">
+          {u.status === "converted" ? t("loe.statusGraduated") : t("loe.statusQuit")}
+          {u.returnedBudget != null
+            ? ` — ${t("loe.returnedLine", { v: fmtB(u.returnedBudget) })}`
+            : ""}
+        </p>
+        {u.finding ? (
+          <p className="mt-1 break-words rounded-md bg-[var(--surface-alt)] px-2 py-1 text-xs text-[var(--text)]">
+            {t("loe.findingLine", { text: u.finding })}
+          </p>
+        ) : null}
+        {converted ? (
+          <p className="mt-1 text-xs text-[var(--dim)]">
+            {t("loe.convertedTo", { title: converted.title })}
+          </p>
+        ) : null}
+        {history}
+      </div>
+    );
+  }
+
+  const showPanel = open || reached;
+  const group =
+    u.groupId != null ? props.state.groups.find((g) => g.id === u.groupId) : undefined;
+  const returnedNote =
+    remaining > 0
+      ? t("loe.returnedWill", { v: fmtB(remaining) })
+      : t("loe.returnedNone");
+  const modeBtn = (m: "graduate" | "extend" | "quit", label: string) => (
+    <button
+      type="button"
+      aria-pressed={mode === m}
+      className={`${LOE_BTN} ${mode === m ? "bg-[var(--surface-alt)] font-bold" : ""}`}
+      onClick={() => {
+        setMode(mode === m ? null : m);
+        setErr(null);
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="mt-1">
+      {!showPanel ? (
+        <button
+          type="button"
+          className={LOE_BTN}
+          aria-expanded={false}
+          onClick={() => setOpen(true)}
+        >
+          {t("loe.decideToggle")}
+        </button>
+      ) : (
+        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2">
+          {reached ? (
+            <div role="alert" className="rounded-md bg-[var(--surface-alt)] px-2 py-1.5">
+              <p className="text-sm font-bold text-[var(--danger)]">{t("loe.reachedTitle")}</p>
+              <p className="text-xs text-[var(--text)]">{t("loe.reachedNote")}</p>
+            </div>
+          ) : null}
+          <p className="mt-2 text-xs font-bold text-[var(--text)]">{t("loe.criteriaTitle")}</p>
+          <ul className="list-disc pl-5 text-xs text-[var(--text)]">
+            <li>{t("loe.criteria1")}</li>
+            <li>{t("loe.criteria2")}</li>
+            <li>{t("loe.criteria3")}</li>
+          </ul>
+          <p className="mt-1 text-xs text-[var(--dim)]">{t("loe.criteriaNote")}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {modeBtn("graduate", t("loe.graduate"))}
+            {props.isLeader ? modeBtn("extend", t("loe.extend")) : null}
+            {modeBtn("quit", t("loe.quit"))}
+            {!reached ? (
+              <button type="button" className={LOE_BTN} onClick={() => setOpen(false)}>
+                {t("loe.close")}
+              </button>
+            ) : null}
+          </div>
+          {!props.isLeader ? (
+            <p className="mt-1 text-xs text-[var(--dim)]">{t("loe.extendLeaderOnly")}</p>
+          ) : null}
+
+          {mode === "graduate" ? (
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block sm:col-span-2">
+                <span className="text-xs text-[var(--dim)]">{t("loe.finding")}</span>
+                <input
+                  {...FIELDS.graduateUncertain.finding}
+                  aria-label={t("loe.finding")}
+                  className={LOE_INPUT}
+                  value={finding}
+                  placeholder={t("loe.findingPh")}
+                  onChange={(e) => setFinding(e.target.value)}
+                />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="text-xs text-[var(--dim)]">{t("loe.taskTitle")}</span>
+                <input
+                  {...FIELDS.graduateUncertain.taskTitle}
+                  aria-label={t("loe.taskTitle")}
+                  className={LOE_INPUT}
+                  value={taskTitle}
+                  onChange={(e) => setTaskTitle(e.target.value)}
+                />
+              </label>
+              <VolumeDifficultySelects
+                volume={volume}
+                difficulty={difficulty}
+                onVolume={setVolume}
+                onDifficulty={setDifficulty}
+              />
+              <BucketSelect
+                label={t("common.initialEstimate")}
+                value={pre}
+                onChange={setPre}
+                options={ESTIMATE_OPTIONS}
+              />
+              <p className="text-xs text-[var(--dim)] sm:col-span-2">
+                {group
+                  ? t("loe.taskGoesToPack", { name: group.name })
+                  : t("loe.taskGoesToPool")}{" "}
+                {returnedNote}
+              </p>
+              <div className="sm:col-span-2">
+                <button
+                  type="button"
+                  className={LOE_BTN_PRIMARY}
+                  disabled={pending}
+                  onClick={() => {
+                    if (finding.trim() === "") {
+                      setErr(t("loe.needFinding"));
+                      return;
+                    }
+                    if (taskTitle.trim() === "") {
+                      setErr(t("loe.needTaskTitle"));
+                      return;
+                    }
+                    graduate.mutate();
+                  }}
+                >
+                  {t("loe.graduateSubmit")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {mode === "extend" && props.isLeader ? (
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <BucketSelect
+                label={t("loe.extendAmount")}
+                value={add}
+                onChange={setAdd}
+                options={BUDGET_OPTIONS}
+              />
+              <p className="self-end text-xs text-[var(--dim)]">
+                {t("loe.extendNote", {
+                  budget: fmtB(u.budget),
+                  next: fmtB(u.budget + Number(add)),
+                })}
+              </p>
+              <div className="sm:col-span-2">
+                <button
+                  type="button"
+                  className={LOE_BTN_PRIMARY}
+                  disabled={pending}
+                  onClick={() => extend.mutate()}
+                >
+                  {t("loe.extendSubmit")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {mode === "quit" ? (
+            <div className="mt-2 grid grid-cols-1 gap-2">
+              <label className="block">
+                <span className="text-xs text-[var(--dim)]">{t("loe.findingOptional")}</span>
+                <input
+                  {...FIELDS.quitUncertain.finding}
+                  aria-label={t("loe.findingOptional")}
+                  className={LOE_INPUT}
+                  value={finding}
+                  placeholder={t("loe.findingPh")}
+                  onChange={(e) => setFinding(e.target.value)}
+                />
+              </label>
+              <p className="text-xs text-[var(--dim)]">
+                {t("loe.quitNote")} {returnedNote}
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className={LOE_BTN_PRIMARY}
+                  disabled={pending}
+                  onClick={() => quit.mutate()}
+                >
+                  {t("loe.quitSubmit")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <ErrText text={err} />
+        </div>
+      )}
+      {history}
     </div>
   );
 }

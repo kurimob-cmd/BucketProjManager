@@ -120,6 +120,14 @@ const ERR = {
     ja: "対象の不確実作業が見つかりません",
     en: "Target uncertain work item not found",
   },
+  uncertainNotActive: {
+    ja: "この不確実作業はすでに終了しています（卒業／やめる済み）",
+    en: "This uncertain work item is already closed (graduated or quit)",
+  },
+  findingRequired: {
+    ja: "卒業には調査結果を1行残してください",
+    en: "Please leave a one-line finding to graduate",
+  },
   pullWaiting: {
     ja: "待ち中のタスクは引けません。待ちを解除してから引いてください",
     en: "A waiting task cannot be pulled. Clear the wait first",
@@ -170,6 +178,73 @@ async function requireTaskScope(
     throw new Error(emsg(ctx.lang, "notAssignee"));
   }
 }
+
+type UncertainRow = typeof schema.uncertainWorks.$inferSelect;
+
+/** Loads an uncertain work item, or throws uncertainNotFound. */
+async function loadUncertain(
+  ctx: ActionContext,
+  db: ReturnType<ActionContext["db"]>,
+  id: number,
+): Promise<UncertainRow> {
+  const [item] = await db
+    .select()
+    .from(schema.uncertainWorks)
+    .where(eq(schema.uncertainWorks.id, id));
+  if (!item) throw new Error(emsg(ctx.lang, "uncertainNotFound"));
+  return item;
+}
+
+/**
+ * Scope for uncertain-work decisions (graduate / quit): leaders may
+ * decide any item; members only items assigned to themselves.
+ * Extending a budget is leader-only (like a pack frame change) and
+ * uses requireLeader instead.
+ */
+function requireUncertainScope(ctx: ActionContext, item: UncertainRow): void {
+  if (ctx.user?.role === "leader") return;
+  if (item.assigneeId !== ctx.user?.id) {
+    throw new Error(emsg(ctx.lang, "notAssignee"));
+  }
+}
+
+/** Decisions only apply while the item is still active. */
+function requireUncertainActive(ctx: ActionContext, item: UncertainRow): void {
+  if (item.status !== "active") {
+    throw new Error(emsg(ctx.lang, "uncertainNotActive"));
+  }
+}
+
+/**
+ * Who made a budget decision, for the history: the client-provided
+ * actor when given (validated to exist), otherwise the logged-in
+ * user. The bootstrap virtual leader (id 0) records null.
+ */
+async function resolveActorId(
+  ctx: ActionContext,
+  db: ReturnType<ActionContext["db"]>,
+  actorId: number | null | undefined,
+): Promise<number | null> {
+  if (actorId != null) {
+    const [member] = await db
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(eq(schema.members.id, actorId));
+    if (!member) throw new Error(emsg(ctx.lang, "memberNotFound"));
+    return actorId;
+  }
+  return ctx.user != null && ctx.user.id > 0 ? ctx.user.id : null;
+}
+
+/** One-line finding: trimmed, inner newlines collapsed to spaces. */
+function normalizeFinding(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const oneLine = value.replace(/\s*\n\s*/g, " ").trim();
+  return oneLine === "" ? null : oneLine;
+}
+
+const findingStr = z.string().max(200).nullable().optional();
+const actorIdArg = z.number().int().positive().nullable().optional();
 
 const projectShape = z.object({
   id: z.number(),
@@ -233,6 +308,20 @@ const uncertainShape = z.object({
   consumed: z.number(),
   assigneeId: z.number().nullable(),
   status: z.enum(["active", "converted", "done"]),
+  finding: z.string().nullable(),
+  convertedTaskId: z.number().nullable(),
+  returnedBudget: z.number().nullable(),
+  createdAt: z.string(),
+});
+const uncertainEventShape = z.object({
+  id: z.number(),
+  uncertainId: z.number(),
+  kind: z.enum(["extended", "graduated", "quit"]),
+  amount: z.number().nullable(),
+  budgetAfter: z.number().nullable(),
+  finding: z.string().nullable(),
+  convertedTaskId: z.number().nullable(),
+  actorId: z.number().nullable(),
   createdAt: z.string(),
 });
 const approvalShape = z.object({
@@ -366,6 +455,7 @@ export const Actions = {
       tasks: z.array(taskShape),
       dayBuckets: z.array(dayBucketShape),
       uncertainWorks: z.array(uncertainShape),
+      uncertainEvents: z.array(uncertainEventShape),
       approvals: z.array(approvalShape),
       approvalRounds: z.array(approvalRoundShape),
       frameChanges: z.array(frameChangeShape),
@@ -380,6 +470,7 @@ export const Actions = {
         tasks,
         dayBuckets,
         uncertainWorks,
+        uncertainEvents,
         approvals,
         approvalRounds,
         frameChanges,
@@ -391,6 +482,7 @@ export const Actions = {
         db.select().from(schema.tasks).orderBy(asc(schema.tasks.id)),
         db.select().from(schema.dayBuckets).orderBy(asc(schema.dayBuckets.id)),
         db.select().from(schema.uncertainWorks).orderBy(asc(schema.uncertainWorks.id)),
+        db.select().from(schema.uncertainEvents).orderBy(asc(schema.uncertainEvents.id)),
         db.select().from(schema.approvalRequests).orderBy(asc(schema.approvalRequests.id)),
         db.select().from(schema.approvalRounds).orderBy(asc(schema.approvalRounds.id)),
         db.select().from(schema.packFrameChanges).orderBy(asc(schema.packFrameChanges.id)),
@@ -409,6 +501,10 @@ export const Actions = {
         tasks: tasks.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
         dayBuckets,
         uncertainWorks: uncertainWorks.map((r) => ({
+          ...r,
+          createdAt: r.createdAt.toISOString(),
+        })),
+        uncertainEvents: uncertainEvents.map((r) => ({
           ...r,
           createdAt: r.createdAt.toISOString(),
         })),
@@ -459,6 +555,15 @@ export const Actions = {
         await db.delete(schema.approvalRounds).where(eq(schema.approvalRounds.requestId, r.id));
       }
       await db.delete(schema.approvalRequests).where(eq(schema.approvalRequests.projectId, args.id));
+      const projUncertain = await db
+        .select({ id: schema.uncertainWorks.id })
+        .from(schema.uncertainWorks)
+        .where(eq(schema.uncertainWorks.projectId, args.id));
+      for (const u of projUncertain) {
+        await db
+          .delete(schema.uncertainEvents)
+          .where(eq(schema.uncertainEvents.uncertainId, u.id));
+      }
       await db.delete(schema.uncertainWorks).where(eq(schema.uncertainWorks.projectId, args.id));
       await db.delete(schema.tasks).where(eq(schema.tasks.projectId, args.id));
       const projGroups = await db
@@ -790,7 +895,8 @@ export const Actions = {
   }),
 
   deleteTask: defineAction({
-    description: "Deletes a task; tasks that depended on it lose their predecessor.",
+    description:
+      "Deletes a task; tasks that depended on it lose their predecessor, and an uncertain work item that graduated into it loses its converted-task link (the graduation history stays).",
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -800,6 +906,10 @@ export const Actions = {
         .update(schema.tasks)
         .set({ predecessorId: null })
         .where(eq(schema.tasks.predecessorId, args.id));
+      await db
+        .update(schema.uncertainWorks)
+        .set({ convertedTaskId: null })
+        .where(eq(schema.uncertainWorks.convertedTaskId, args.id));
       await db.delete(schema.tasks).where(eq(schema.tasks.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -1104,23 +1214,19 @@ export const Actions = {
   }),
 
   updateUncertain: defineAction({
-    description: "Updates an uncertain work item's consumed buckets, assignee or status.",
+    description:
+      "Updates an uncertain work item's consumed buckets or assignee. Closing an item is not a status flip: use graduateUncertain / quitUncertain so the finding and history are recorded.",
     request: z.object({
       id: z.number().int().positive(),
       consumed: halfStep(0, 30).optional(),
       assigneeId: z.number().int().positive().nullable().optional(),
-      status: z.enum(["active", "converted", "done"]).optional(),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       if (ctx.user?.role !== "leader") {
         // Members may only update uncertain work assigned to themselves.
-        const [item] = await db
-          .select({ assigneeId: schema.uncertainWorks.assigneeId })
-          .from(schema.uncertainWorks)
-          .where(eq(schema.uncertainWorks.id, args.id));
-        if (!item) throw new Error(emsg(ctx.lang, "uncertainNotFound"));
+        const item = await loadUncertain(ctx, db, args.id);
         if (item.assigneeId !== ctx.user?.id) {
           throw new Error(emsg(ctx.lang, "notAssignee"));
         }
@@ -1132,7 +1238,6 @@ export const Actions = {
       const patch: Record<string, unknown> = {};
       if (args.consumed !== undefined) patch.consumed = args.consumed;
       if (args.assigneeId !== undefined) patch.assigneeId = args.assigneeId;
-      if (args.status !== undefined) patch.status = args.status;
       if (Object.keys(patch).length > 0) {
         await db.update(schema.uncertainWorks).set(patch).where(eq(schema.uncertainWorks.id, args.id));
       }
@@ -1141,13 +1246,143 @@ export const Actions = {
     },
   }),
 
+  extendUncertain: defineAction({
+    description:
+      "Extends an uncertain work item's budget by the given buckets (leader only, like a pack frame change). The budget is never extended automatically — reaching it only prompts the graduate / extend / quit choice. Each extension is appended to the item's history with who added how much and when.",
+    request: z.object({
+      id: z.number().int().positive(),
+      add: halfStep(0.5, 3),
+      actorId: actorIdArg,
+    }),
+    response: z.object({ budget: z.number() }),
+    async handler(ctx, args) {
+      requireLeader(ctx);
+      const db = ctx.db<typeof schema>();
+      const item = await loadUncertain(ctx, db, args.id);
+      requireUncertainActive(ctx, item);
+      const actorId = await resolveActorId(ctx, db, args.actorId);
+      const budget = item.budget + args.add;
+      await db
+        .update(schema.uncertainWorks)
+        .set({ budget })
+        .where(eq(schema.uncertainWorks.id, args.id));
+      await db.insert(schema.uncertainEvents).values({
+        uncertainId: args.id,
+        kind: "extended",
+        amount: args.add,
+        budgetAfter: budget,
+        actorId,
+      });
+      ctx.invalidateQueries();
+      return { budget };
+    },
+  }),
+
+  graduateUncertain: defineAction({
+    description:
+      "Graduates an uncertain work item to a regular task: records the required one-line finding, creates the task (same project/pack as the LOE item, pool status) linked from the LOE item, returns the unspent budget, and appends the decision to the history. Leader, or the assignee for their own item.",
+    request: z.object({
+      id: z.number().int().positive(),
+      finding: z.string().max(200),
+      taskTitle: z.string().trim().min(1).max(120),
+      volume: volumeEnum.optional(),
+      difficulty: difficultyEnum.optional(),
+      preEstimate: halfStep(0.5, 1).nullable().optional(),
+      completionCriteria: criteriaStr,
+      actorId: actorIdArg,
+    }),
+    response: z.object({ taskId: z.number(), returnedBudget: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const item = await loadUncertain(ctx, db, args.id);
+      requireUncertainScope(ctx, item);
+      requireUncertainActive(ctx, item);
+      const finding = normalizeFinding(args.finding);
+      if (finding == null) throw new Error(emsg(ctx.lang, "findingRequired"));
+      const actorId = await resolveActorId(ctx, db, args.actorId);
+      const returnedBudget = Math.max(0, item.budget - item.consumed);
+      const [task] = await db
+        .insert(schema.tasks)
+        .values({
+          projectId: item.projectId,
+          groupId: item.groupId,
+          title: args.taskTitle,
+          completionCriteria: normalizeCriteria(args.completionCriteria),
+          volume: args.volume ?? "medium",
+          difficulty: args.difficulty ?? "medium",
+          preEstimate: args.preEstimate ?? null,
+          status: "pool",
+        })
+        .returning({ id: schema.tasks.id });
+      if (!task) throw new Error("graduateUncertain: insert returned no rows");
+      await db
+        .update(schema.uncertainWorks)
+        .set({
+          status: "converted",
+          finding,
+          convertedTaskId: task.id,
+          returnedBudget,
+        })
+        .where(eq(schema.uncertainWorks.id, args.id));
+      await db.insert(schema.uncertainEvents).values({
+        uncertainId: args.id,
+        kind: "graduated",
+        amount: returnedBudget,
+        budgetAfter: item.budget,
+        finding,
+        convertedTaskId: task.id,
+        actorId,
+      });
+      ctx.invalidateQueries();
+      return { taskId: task.id, returnedBudget };
+    },
+  }),
+
+  quitUncertain: defineAction({
+    description:
+      "Quits an uncertain work item without converting it: records it as finished, keeps an optional one-line finding, returns the unspent budget, and appends the decision to the history. Leader, or the assignee for their own item.",
+    request: z.object({
+      id: z.number().int().positive(),
+      finding: findingStr,
+      actorId: actorIdArg,
+    }),
+    response: z.object({ returnedBudget: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const item = await loadUncertain(ctx, db, args.id);
+      requireUncertainScope(ctx, item);
+      requireUncertainActive(ctx, item);
+      const finding = normalizeFinding(args.finding);
+      const actorId = await resolveActorId(ctx, db, args.actorId);
+      const returnedBudget = Math.max(0, item.budget - item.consumed);
+      await db
+        .update(schema.uncertainWorks)
+        .set({ status: "done", finding, returnedBudget })
+        .where(eq(schema.uncertainWorks.id, args.id));
+      await db.insert(schema.uncertainEvents).values({
+        uncertainId: args.id,
+        kind: "quit",
+        amount: returnedBudget,
+        budgetAfter: item.budget,
+        finding,
+        actorId,
+      });
+      ctx.invalidateQueries();
+      return { returnedBudget };
+    },
+  }),
+
   deleteUncertain: defineAction({
-    description: "Deletes an uncertain work item.",
+    description:
+      "Deletes an uncertain work item and its decision history. A task it graduated into is kept.",
     request: z.object({ id: z.number().int().positive() }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       requireLeader(ctx);
       const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.uncertainEvents)
+        .where(eq(schema.uncertainEvents.uncertainId, args.id));
       await db.delete(schema.uncertainWorks).where(eq(schema.uncertainWorks.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
